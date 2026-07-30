@@ -58,28 +58,28 @@ with lib;
 let
   cfg = config.nixmail.stalwart;
 
-  # ── nixid.posix: read defensively ───────────────────────────────────────
-  # nixmail references nixid nowhere else in this repo -- this is the one
+  # ── nixiam.posix: read defensively ───────────────────────────────────────
+  # nixmail references nixiam nowhere else in this repo -- this is the one
   # place a name this module already owns (`user`/`group`) gets resolved
-  # against the fleet-wide identity table nixid.posix.identities/.groups
+  # against the cross-host identity table nixiam.posix.identities/.groups
   # keeps, mirroring the precedent nixstorage/modules/reconciler.nix set for
-  # reading that exact same table (which itself reads nixid this same way).
-  # `config.nixid.posix.… or { }` degrades to an empty attrset -- not an
-  # eval error -- on a host that never imported nixid's posix module at
+  # reading that exact same table (which itself reads nixiam this same way).
+  # `config.nixiam.posix.… or { }` degrades to an empty attrset -- not an
+  # eval error -- on a host that never imported nixiam's posix module at
   # all, so this module keeps evaluating, `uid`/`gid` simply unresolved,
   # exactly as it did before this table existed. nixmail never imports
-  # nixid and never will; it only reads a value if one happens to be there.
-  nsIdentities = config.nixid.posix.identities or { };
-  nsGroups = config.nixid.posix.groups or { };
+  # nixiam and never will; it only reads a value if one happens to be there.
+  nsIdentities = config.nixiam.posix.identities or { };
+  nsGroups = config.nixiam.posix.groups or { };
 
   # Duplicated rather than imported -- the same call nixstorage's reconciler
   # already made for this identical three-line function, for the same
-  # reason: mirrors nixid.posix's own private `resolvedGid` (modules/
+  # reason: mirrors nixiam.posix's own private `resolvedGid` (modules/
   # posix.nix). An unset `gid` on an identity is a User Private Group,
   # numerically equal to that identity's own uid.
   identGid = ident: if ident.gid == null then ident.uid else ident.gid;
 
-  # `user` is ALREADY the name this identity is known by fleet-wide -- no
+  # `user` is ALREADY the name this identity is known by across every host -- no
   # new "which identity" option to add here, unlike nixboot's
   # `esp.fromLayout` (which needed one because a single nixstorage host can
   # describe several media at once with no way to guess which one is
@@ -89,11 +89,11 @@ let
   # still always wins over whatever this resolves to.
   stalwartIdentity = nsIdentities.${cfg.user} or null;
 
-  # A group NAME can resolve two different ways in nixid's own model (see
+  # A group NAME can resolve two different ways in nixiam's own model (see
   # nixstorage/modules/reconciler.nix's `resolveOwnerGid`, the fuller,
-  # non-defaulting form of this same lookup): a fleet-wide SHARED group
-  # (nixid.posix.groups, meant to be joined by more than one identity), or
-  # one identity's own resolved primary gid (nixid.posix.identities.<name>,
+  # non-defaulting form of this same lookup): a cross-host SHARED group
+  # (nixiam.posix.groups, meant to be joined by more than one identity), or
+  # one identity's own resolved primary gid (nixiam.posix.identities.<name>,
   # UPG-resolved). Check the shared-group table first -- it exists
   # specifically for names meant to cross identities -- then fall back to
   # treating the name as an identity of its own, which covers the shape
@@ -167,16 +167,54 @@ let
   # `offlineResources.*` lets a consumer on a fully dual-stack host set
   # these to `null` instead and let Stalwart fetch normally at its own
   # runtime.
-  webuiUpstreamUrl = "https://github.com/stalwartlabs/webui/releases/download/v1.0.4/webui.zip";
-  spamRulesUpstreamUrl = "https://github.com/stalwartlabs/spam-filter/releases/download/v3.0.0/spam-filter-rules.json.gz";
+  #
+  # Each pin is one record (URL + hash), not two facts spread across the
+  # file: previously the URL lived here, the hash lived a few lines below
+  # it, and a version bump meant editing both by hand with nothing checking
+  # they still describe the same release. `version` below is DERIVED from
+  # the URL (every upstream release URL embeds it as `/vX.Y.Z/`) rather than
+  # a third hand-typed copy of the same fact -- a URL bumped without also
+  # updating a separately-maintained version string is exactly the kind of
+  # drift this module's own outbound-bridge sibling documents elsewhere.
+  #
+  # Exposed below as read-only `offlineResources.webuiSource` /
+  # `...spamFilterRulesSource` options (url, hash, version) specifically so
+  # a supply-chain audit can read what this deployment is pinned to via
+  # `nix eval`, instead of having to open this file -- pinned upstream
+  # asset versions are exactly the kind of fact an auditor asks about, not
+  # one they merely read once and move on from.
+  versionFromReleaseUrl = url:
+    let m = builtins.match ".*/v([0-9][0-9.]*)/.*" url;
+    in
+    if m == null then
+      throw "nixmail stalwart: could not extract a /vX.Y.Z/ version segment from release URL: ${url}"
+    else
+      elemAt m 0;
 
-  webuiZipFOD = pkgs.fetchurl {
-    url = webuiUpstreamUrl;
+  mkPinnedSource = { url, hash }: {
+    inherit url hash;
+    version = versionFromReleaseUrl url;
+  };
+
+  webuiSource = mkPinnedSource {
+    url = "https://github.com/stalwartlabs/webui/releases/download/v1.0.4/webui.zip";
     hash = "sha256-pT2uAazbpMvl+cthzN/EErZiSYHFy+ATJo3S/RCYUHg=";
   };
-  spamRulesFOD = pkgs.fetchurl {
-    url = spamRulesUpstreamUrl;
+  spamRulesSource = mkPinnedSource {
+    url = "https://github.com/stalwartlabs/spam-filter/releases/download/v3.0.0/spam-filter-rules.json.gz";
     hash = "sha256-xObN2h5oG2HtWWFuOJSp8rv/jJT8ugFCfDC1sLMP7vo=";
+  };
+
+  webuiUpstreamUrl = webuiSource.url;
+  spamRulesUpstreamUrl = spamRulesSource.url;
+
+  webuiZipFOD = pkgs.fetchurl {
+    url = webuiSource.url;
+    hash = webuiSource.hash;
+  };
+  spamRulesFOD = pkgs.fetchurl {
+    url = spamRulesSource.url;
+    hash = spamRulesSource.hash;
   };
 
   # ── on-disk config.json: 0.16 = a single DataStore object, nothing else.
@@ -598,18 +636,18 @@ in
     uid = mkOption {
       type = types.nullOr types.int;
       default = if stalwartIdentity != null then stalwartIdentity.uid else null;
-      defaultText = literalExpression "the uid of nixid.posix.identities.<user>, else null";
+      defaultText = literalExpression "the uid of nixiam.posix.identities.<user>, else null";
       description = ''
         Numeric uid to pin the service user to, or `null` to let NixOS
         allocate one automatically. Leave `null` on a fresh install with no
-        nixid identity declared for `user`.
+        nixiam identity declared for `user`.
 
-        Defaults from `config.nixid.posix.identities.<user>.uid` (`user`
+        Defaults from `config.nixiam.posix.identities.<user>.uid` (`user`
         being this module's own `user` option, default "stalwart-mail")
-        whenever nixid's posix module is imported alongside this one AND
+        whenever nixiam's posix module is imported alongside this one AND
         declares an identity by that exact name -- read defensively (see
-        this module's own nixid.posix read at the top of its `let` block),
-        so a host that has never heard of nixid, or simply hasn't named
+        this module's own nixiam.posix read at the top of its `let` block),
+        so a host that has never heard of nixiam, or simply hasn't named
         this identity there yet, still defaults to `null` exactly as
         before this lookup existed, and NixOS allocates one. An EXPLICIT
         value set here always wins over that default -- nothing about
@@ -618,7 +656,7 @@ in
         layout in the sibling nixboot repo doesn't stop a host from typing
         its own label.
 
-        PIN THIS EXPLICITLY -- don't lean on the nixid default -- whenever
+        PIN THIS EXPLICITLY -- don't lean on the nixiam default -- whenever
         the mail store already exists on disk owned by a specific uid:
         e.g. state that lives on a bind-mounted disk moved from another
         install, or an image rebuilt from scratch that must keep reading
@@ -630,7 +668,7 @@ in
         the first failed open, discovered (if ever) only then. If you hit
         that, pin BOTH `uid` and `gid` to whatever `stat`/`getent` reports
         the existing files are owned by, not a guessed value -- and NOT
-        whatever nixid's table happens to say today, since that table can
+        whatever nixiam's table happens to say today, since that table can
         be renumbered by someone who has never heard of this host's
         already-bootstrapped store.
       '';
@@ -638,14 +676,14 @@ in
     gid = mkOption {
       type = types.nullOr types.int;
       default = stalwartGid;
-      defaultText = literalExpression "nixid.posix.groups.<group>, else the resolved gid of nixid.posix.identities.<group>, else null";
+      defaultText = literalExpression "nixiam.posix.groups.<group>, else the resolved gid of nixiam.posix.identities.<group>, else null";
       description = ''
         Numeric gid to pin the service group to, or `null` to let NixOS
         allocate one. Defaults the same way `uid` does -- see its
-        description both for the nixid.posix lookup (`group` being this
+        description both for the nixiam.posix lookup (`group` being this
         module's own `group` option, default "stalwart-mail") and for why
         an already-bootstrapped mail store needs this pinned by hand from
-        `stat`/`getent`, never left to nixid's table, once one exists.
+        `stat`/`getent`, never left to nixiam's table, once one exists.
       '';
     };
 
@@ -993,6 +1031,22 @@ in
           the one this module happens to pin.
         '';
       };
+      webuiSource = mkOption {
+        type = types.attrsOf types.str;
+        readOnly = true;
+        default = webuiSource;
+        description = ''
+          What `offlineResources.webui`'s default is actually pinned to:
+          `{ url, hash, version }` of the upstream webui release this
+          module fetches at build time. Read-only and purely informational
+          -- exists so a supply-chain audit can read the pinned
+          version/URL/hash via `nix eval` without opening this module's
+          source, which is otherwise the only place that fact is visible.
+          Changing the pin means editing the `webuiSource` binding in this
+          file's `let` block (which also changes what `webui` builds), not
+          this option.
+        '';
+      };
       webuiUrlPrefixes = mkOption {
         type = types.listOf types.str;
         default = [ "/admin" "/account" ];
@@ -1002,6 +1056,17 @@ in
         type = types.nullOr types.path;
         default = spamRulesFOD;
         description = "Store path of the spam-filter ruleset asset. Same offline/online trade-off as `webui` above.";
+      };
+      spamFilterRulesSource = mkOption {
+        type = types.attrsOf types.str;
+        readOnly = true;
+        default = spamRulesSource;
+        description = ''
+          What `offlineResources.spamFilterRules`'s default is actually
+          pinned to: `{ url, hash, version }` of the upstream spam-filter
+          ruleset release. Same read-only, audit-facing purpose as
+          `webuiSource` above.
+        '';
       };
     };
 
@@ -1133,7 +1198,7 @@ in
           The unit FAILS (non-zero exit) rather than notifying, deliberately:
           this module has no opinion on how you alert. A failed systemd unit
           is the lowest common denominator every monitoring system already
-          understands -- scrape `systemctl --failed`, let your fleet monitor
+          understands -- scrape `systemctl --failed`, let your own monitoring
           catch it, or add an `OnFailure=` of your own.
         '';
       };
