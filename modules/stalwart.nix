@@ -531,8 +531,24 @@ let
     # (`stalwart-cli describe MtaStageData`). Its live shape is
     # `{match:{}, else:"<bytes>"}` with the byte count as a STRING; a plain
     # integer is rejected by the schema. `else` is a Nix keyword, hence quoted.
+    #
+    # `match` is an OBJECT keyed "0", "1", ... -- NOT a JSON array. Getting that
+    # wrong does not error; it silently matches nothing and every port quietly
+    # falls through to `else`. Stalwart's own shipped config uses the same shape
+    # for `addReceivedHeader` (`local_port == 25`), which is where this was read
+    # from rather than guessed.
     (settingsObjectOp "MtaStageData" {
-      maxMessageSize = mapNullable (n: { "else" = toString n; }) cfg.limits.smtpMaxMessageSize;
+      maxMessageSize = mapNullable
+        (n: {
+          "else" = toString n;
+          match = listToAttrs (imap0
+            (i: port: nameValuePair (toString i) {
+              "if" = "local_port == ${port}";
+              "then" = toString cfg.limits.smtpMaxMessageSizeByPort.${port};
+            })
+            (attrNames cfg.limits.smtpMaxMessageSizeByPort));
+        })
+        cfg.limits.smtpMaxMessageSize;
     })
     ++ (settingsObjectOp "Email" {
       maxMessageSize = cfg.limits.emailMaxMessageSize;
@@ -1261,7 +1277,19 @@ in
       markerFile = mkOption {
         type = types.path;
         default = "${cfg.stateDir}/.applied-settings";
-        description = "Where the settings unit records the hash of the settings plan it last applied. Deliberately a DIFFERENT file from `bootstrap.markerFile`: the two plans change independently, and sharing one marker would make a settings change look like a bootstrap re-run (and vice versa).";
+        description = ''
+          Where the settings unit records the hash of the settings plan it last
+          applied. Deliberately a DIFFERENT file from `bootstrap.markerFile`:
+          the two plans change independently, and sharing one marker would make
+          a settings change look like a bootstrap re-run (and vice versa).
+
+          KNOWN LIMIT, stated because the difference matters: the hash is
+          computed from the DECLARED values, so the unit re-applies whenever
+          this configuration changes, but it does not detect the server drifting
+          underneath it -- a value edited in the WebUI, or reset by a
+          major-version migration, is not noticed until the declaration changes
+          or the marker is removed. Deleting this file forces a re-apply.
+        '';
       };
       smtpMaxMessageSize = mkOption {
         type = types.nullOr types.ints.positive;
@@ -1283,6 +1311,30 @@ in
           outbound submission -- so if inbound arrives through a gateway that
           appends `Received:` headers, leave headroom above that gateway's own
           ceiling or an inbound message sized exactly at it will be refused.
+        '';
+      };
+      smtpMaxMessageSizeByPort = mkOption {
+        type = types.attrsOf types.ints.positive;
+        default = { };
+        example = { "2424" = 27262976; };
+        description = ''
+          Per-listener overrides of `smtpMaxMessageSize`, keyed by local port.
+          Any port not named here gets `smtpMaxMessageSize`.
+
+          This exists because ONE size limit has to serve two populations with
+          opposite requirements. The submission ports must advertise exactly
+          what the next hop out will accept, or a client is told its message was
+          sent and gets a bounce afterwards. An INGRESS port has no next hop and
+          the opposite failure: a message that arrived at some upstream
+          gateway's own ceiling has since grown -- envelope rewriting, a
+          `Received:` header, dot-stuffing -- so a limit equal to that gateway's
+          refuses mail the gateway already accepted, and it refuses it at the
+          last possible moment.
+
+          Giving the ingress port its own, higher value is what lets the
+          advertised number stay honest without inheriting that edge. Set only
+          the ports that genuinely need to differ; a value here that is LOWER
+          than `smtpMaxMessageSize` is legal but almost always a mistake.
         '';
       };
       emailMaxMessageSize = mkOption {
@@ -1349,6 +1401,28 @@ in
           ceiling: it caps saving a large sent-copy or draft into a mailbox,
           so a value below `smtpMaxMessageSize` means a message can be sent
           but its own copy cannot be filed.
+        '';
+      };
+      restartServerAfterApply = mkOption {
+        type = types.bool;
+        default = true;
+        description = ''
+          Restart `stalwart.service` after the settings plan is applied.
+
+          Required for the settings to take effect, and it is on by default
+          because leaving it off makes this whole unit a no-op that LOOKS like
+          it worked. Stalwart 0.16 reads these registry values into memory at
+          startup and has no reload path: the management API exposes no reload
+          endpoint (`POST /api/reload` and its obvious spellings all 404) and
+          `stalwart-cli` has no reload verb. Measured on a live 0.16.16 server:
+          three minutes after `apply` reported `4 updated`, the SMTP listener
+          was still advertising the OLD `SIZE`.
+
+          The restart is issued only on the runs that actually change something
+          -- the marker file short-circuits every other run -- so this costs one
+          restart per real configuration change, not one per boot. The marker is
+          written BEFORE the restart, so the unit that comes back up after it
+          sees its own plan as applied and stops rather than looping.
         '';
       };
       extraSettingsOps = mkOption {
@@ -1449,6 +1523,21 @@ in
     warnings = (collectProbes [ identitiesProbe groupsProbe ]).warnings;
 
     assertions = [
+      {
+        # Without this the mistake is SILENT: smtpMaxMessageSize null makes the
+        # whole MtaStageData field drop out, taking every per-port override with
+        # it, and the server keeps its compiled-in default while the config
+        # plainly says otherwise.
+        assertion = cfg.limits.smtpMaxMessageSizeByPort == { } || cfg.limits.smtpMaxMessageSize != null;
+        message = ''
+          nixmail.stalwart.limits.smtpMaxMessageSizeByPort is set but
+          smtpMaxMessageSize is null. The per-port values are rendered as
+          `match` conditions on the SAME registry field, whose `else` branch is
+          smtpMaxMessageSize -- with no `else` there is nothing to attach them
+          to, so they would be dropped silently. Set smtpMaxMessageSize to the
+          value every other port should get.
+        '';
+      }
       {
         assertion = hasAttr cfg.defaultDomain cfg.domains;
         message = ''
@@ -1819,11 +1908,33 @@ in
       # `requires` -- because stalwart-config skipping (which is its normal
       # steady state) must not stop these settings being applied.
       after = [ "stalwart.service" "stalwart-config.service" ];
-      requires = [ "stalwart.service" ];
+      # `wants`, NOT `requires`, and that is deliberate. This unit restarts
+      # stalwart.service itself when the settings change; with `requires` that
+      # restart propagates a STOP back to this unit, systemd SIGTERMs it
+      # mid-run, and the unit lands in `failed` with `result 'signal'` even
+      # though the apply succeeded a second earlier. On a mail host that is a
+      # false alarm that costs someone a night. The work is already done and the
+      # marker already written by then, so nothing is lost -- but nothing should
+      # look broken either. Ordering (`after`) is what actually matters here;
+      # the readiness loop below covers a server that is not up yet.
+      wants = [ "stalwart.service" ];
       wantedBy = [ "multi-user.target" ];
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
+        # Without this the `exit 1` below is a dead end: switch-to-configuration
+        # does not re-run a failed unit whose plan has not changed, so a single
+        # transient failure (server still starting, a lost connection mid-apply)
+        # would leave the declared settings unapplied until someone noticed by
+        # hand. `on-failure` is legal on Type=oneshot -- `always` is not, and
+        # systemd rejects the unit file outright if you use it.
+        #
+        # No TimeoutStartSec is needed: Type=oneshot defaults to infinity, not
+        # to DefaultTimeoutStartSec, so the readiness loop below runs to its own
+        # deadline rather than being SIGTERMed at 90s (verified live:
+        # `systemctl show stalwart-settings -p TimeoutStartUSec` -> infinity).
+        Restart = "on-failure";
+        RestartSec = 30;
       };
       restartTriggers = [ settingsPlan ];
       script = ''
@@ -1847,8 +1958,13 @@ in
           sleep 2
         done
         if [ "$ok" != 1 ]; then
-          echo "stalwart-settings: management API not reachable/authenticated within ${toString cfg.bootstrap.readinessTimeout}s -- leaving for next boot"
-          exit 0
+          # FAIL, deliberately, rather than the bootstrap unit's exit 0. That
+          # unit populates an empty database and can honestly wait for the next
+          # boot; this one is the only thing asserting the declared limits, and
+          # a green unit that applied nothing is indistinguishable from a green
+          # unit that applied everything. Restart=on-failure retries it.
+          echo "stalwart-settings: management API not reachable/authenticated within ${toString cfg.bootstrap.readinessTimeout}s -- failing so it is retried" >&2
+          exit 1
         fi
 
         # NO domain guard here, and that is the entire difference from
@@ -1862,6 +1978,15 @@ in
         if ${cfg.cliPackage}/bin/stalwart-cli --url http://127.0.0.1:8080 --user ${lib.escapeShellArg cfg.recoveryAdmin.username} --password "$pw" apply --file ${settingsPlan}; then
           echo "${settingsHash}" > "$marker"
           echo "stalwart-settings: applied plan ${settingsHash}"
+${optionalString cfg.limits.restartServerAfterApply ''
+          # --no-block is load-bearing, not politeness. This unit is ordered
+          # After=stalwart.service, so a SYNCHRONOUS restart job would be
+          # ordered against the very unit whose start job is still active --
+          # systemd resolves that by deadlocking one of them. Detaching the job
+          # lets this unit exit first and the restart run immediately after.
+          echo "stalwart-settings: restarting stalwart to load the new settings"
+          systemctl --no-block try-restart stalwart.service || true
+''}
         else
           echo "stalwart-settings: apply reported errors (see above) -- marker NOT written, will retry" >&2
           exit 1
