@@ -77,8 +77,9 @@
 # evaluation time, so there is nothing here to fall out of sync.
 #
 # Wraps nothing -- there is no upstream "SMTP-to-HTTP-API bridge" package.
-# The companion script lives at ./outbound-bridge/bridge.py.
+# The companion script lives in the cmlr repository (outbound-bridge/bridge.py).
 
+{ cmlr }:
 { config, lib, pkgs, ... }:
 
 with lib;
@@ -86,7 +87,7 @@ with lib;
 let
   cfg = config.nixmail.outboundBridge;
 
-  bridge = ./outbound-bridge/bridge.py;
+  bridge = "${cmlr.packages.${pkgs.stdenv.hostPlatform.system}.outbound-bridge}/share/cmlr/outbound-bridge/bridge.py";
 
   relayNames = [ "brevo" "resend" "mailersend" "smtp2go" "postmark" ];
 
@@ -114,7 +115,7 @@ let
   # the parse broke.
   defaultRelayChainLine =
     let
-      bridgeSrc = builtins.readFile ./outbound-bridge/bridge.py;
+      bridgeSrc = builtins.readFile "${cmlr}/outbound-bridge/bridge.py";
       lines = splitString "\n" bridgeSrc;
       found = findFirst (l: hasInfix "DEFAULT_CHAIN_ORDER = [" l) null lines;
     in
