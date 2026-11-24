@@ -1,5 +1,25 @@
 {
   "nodes": {
+    "cmlr": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1795513574,
+        "narHash": "sha256-Ocm+Z48yiRLdKxzRYoHlx80iVc1sGuPC1HjLq4j/k48=",
+        "ref": "refs/heads/main",
+        "rev": "27f800014781bd07a13a37d6657d5d93dff1f7f1",
+        "revCount": 6,
+        "type": "git",
+        "url": "https://forge.corbet.ch/corbet-mail/cmlr.git"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://forge.corbet.ch/corbet-mail/cmlr.git"
+      }
+    },
     "flake-compat": {
       "flake": false,
       "locked": {
@@ -130,6 +150,7 @@
     },
     "root": {
       "inputs": {
+        "cmlr": "cmlr",
         "nixhost": "nixhost",
         "nixpkgs": "nixpkgs"
       }

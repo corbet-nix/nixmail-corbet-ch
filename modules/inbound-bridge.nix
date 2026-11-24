@@ -31,11 +31,12 @@
 # bridge.py is deliberately kept small and stdlib-only (http.server +
 # smtplib) specifically so it stays readable in one sitting and never
 # needs its own dependency-update treadmill.
+{ cmlr }:
 { config, lib, pkgs, ... }:
 
 let
   cfg = config.nixmail.inboundBridge;
-  bridgeScript = ./inbound-bridge/bridge.py;
+  bridgeScript = "${cmlr.packages.${pkgs.stdenv.hostPlatform.system}.inbound-bridge}/share/cmlr/inbound-bridge/bridge.py";
 in
 {
   options.nixmail.inboundBridge = {
