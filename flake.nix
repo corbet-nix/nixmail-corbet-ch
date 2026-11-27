@@ -25,9 +25,21 @@
       url = "git+https://forge.corbet.ch/corbet-mail/cmlr.git";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    # The mail plan tool (normalize, diff, render around the upstream stalwart-cli). This repository is its deployer: it
+    # exposes the package (`packages.<system>.cmlp`) that the deploying side puts into an image or onto a host.
+    cmlp = {
+      url = "git+https://forge.corbet.ch/corbet-mail/cmlp.git";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    # The upstream management CLI, pinned on its own: its version has to speak the protocol of the Stalwart server it
+    # talks to (stalwart-cli 1.0.14 is the one verified against server 1.2.1; the main nixpkgs of this flake carries an
+    # older one, nixos-unstable already a 2.x). A bump of this input is a deliberate step, checked against the server.
+    nixpkgs-stalwart-cli.url = "github:NixOS/nixpkgs/d5cc6833999746cffdfe0598f7bc801a57b887a9";
   };
 
-  outputs = { self, nixpkgs, nixhost, cmlr }:
+  outputs = { self, nixpkgs, nixhost, cmlr, cmlp, nixpkgs-stalwart-cli }:
     let
       lib = nixpkgs.lib;
       supportedSystems = [ "x86_64-linux" "aarch64-linux" ];
@@ -62,6 +74,13 @@
       nixosModules.clients = ./modules/clients.nix;
       systemManagerModules.clients = ./modules/clients.nix;
 
+      # The two programs of the mail plan pipeline, as packages (a deploying side builds an image or a unit from them):
+      # `stalwart-cli snapshot ... | cmlp diff ...` and `cmlp render ... | stalwart-cli apply --stdin`.
+      packages = forAllSystems (system: {
+        cmlp = cmlp.packages.${system}.cmlp;
+        stalwart-cli = nixpkgs-stalwart-cli.legacyPackages.${system}.stalwart-cli;
+      });
+
       # ---------------------------------------------------------------
       # The bridges are real programs; their unit tests run in the cmlr repository.
       # ---------------------------------------------------------------
@@ -70,6 +89,12 @@
           pkgs = import nixpkgs { inherit system; };
         in
         {
+          # The plan tools evaluate (the derivation paths only, string context discarded as below): a broken input or
+          # a package that no longer exists fails here without building either program.
+          mail-plan-tools = pkgs.writeText "nixmail-plan-tools-drvpaths"
+            (builtins.unsafeDiscardStringContext
+              "${self.packages.${system}.cmlp.drvPath}\n${self.packages.${system}.stalwart-cli.drvPath}\n");
+
           # All four modules composed into one system. They share the `nixmail.*`
           # namespace, so this is what catches a collision between two of them —
           # the failure mode a per-module check cannot see by construction.

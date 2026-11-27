@@ -1,5 +1,25 @@
 {
   "nodes": {
+    "cmlp": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1795756608,
+        "narHash": "sha256-OJ3RmmN6xsyJFrW24bokAEUJfawGkVkGu1f3bLTsLw8=",
+        "ref": "refs/heads/main",
+        "rev": "bf6bbad183a519247b74cbacdd4846c2cd70f7cf",
+        "revCount": 2,
+        "type": "git",
+        "url": "https://forge.corbet.ch/corbet-mail/cmlp.git"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://forge.corbet.ch/corbet-mail/cmlp.git"
+      }
+    },
     "cmlr": {
       "inputs": {
         "nixpkgs": [
@@ -118,6 +138,22 @@
         "type": "github"
       }
     },
+    "nixpkgs-stalwart-cli": {
+      "locked": {
+        "lastModified": 1794537146,
+        "narHash": "sha256-Wpz/7x/YWnDIBu7yj6ixe8j6fIMsidd9Y+o1PqPF3iM=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "d5cc6833999746cffdfe0598f7bc801a57b887a9",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "d5cc6833999746cffdfe0598f7bc801a57b887a9",
+        "type": "github"
+      }
+    },
     "pre-commit-hooks-nix": {
       "inputs": {
         "flake-compat": [
@@ -150,9 +186,11 @@
     },
     "root": {
       "inputs": {
+        "cmlp": "cmlp",
         "cmlr": "cmlr",
         "nixhost": "nixhost",
-        "nixpkgs": "nixpkgs"
+        "nixpkgs": "nixpkgs",
+        "nixpkgs-stalwart-cli": "nixpkgs-stalwart-cli"
       }
     },
     "system-manager": {

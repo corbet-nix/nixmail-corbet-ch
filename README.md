@@ -14,6 +14,7 @@ modules get an evaluation check. `nix flake check` runs three things:
 | `inbound-bridge-tests` | Moved with the code to [corbet-mail/cmlr](https://forge.corbet.ch/corbet-mail/cmlr) (15 tests over the HTTP→LMTP bridge) |
 | `outbound-bridge-tests` | Moved with the code to [corbet-mail/cmlr](https://forge.corbet.ch/corbet-mail/cmlr) (21 tests over the SMTP→HTTP bridge) |
 | `modules-evaluate` | all four modules composed into one NixOS system, which is what catches a collision in the shared `nixmail.*` namespace |
+| `mail-plan-tools` | the two packages of the mail plan pipeline (`packages.<system>.cmlp` from corbet-mail/cmlp, `packages.<system>.stalwart-cli` pinned on its own nixpkgs revision) evaluate; neither is built |
 
 Both suites are stdlib `unittest`, run offline, and send no mail.
 
@@ -80,6 +81,9 @@ All four live under `modules/` and are exported from `flake.nix` as
 opt into first, unlike some sibling nix* repos (nixnet's engine+providers
 shape doesn't apply here: these are four separate services, not one
 engine with pluggable transports).
+
+Beside the modules, `packages.<system>.cmlp` and `packages.<system>.stalwart-cli` expose the mail plan pipeline
+(`stalwart-cli snapshot ... | cmlp diff ...`, see corbet-mail/cmlp) for a deploying side to put into an image or onto a host.
 
 | `nixosModules.<name>` | Option namespace | Wraps | Notes |
 |---|---|---|---|
