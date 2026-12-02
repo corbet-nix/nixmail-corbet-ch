@@ -100,9 +100,10 @@
         cmlu = cmlu.packages.${system}.cmlu;
         cmlq = cmlq.packages.${system}.cmlq;
         cmlw = cmlw.packages.${system}.cmlw;
-        # The outbound bridge of cmlr (SMTP in, provider HTTP APIs out), as the deploying side runs it. The inbound bridge stays out
-        # until cmlr carries the inbound changes that run in production (the pause switch).
+        # The two bridges of cmlr as the deploying side runs them (bin/cmlr-<bridge>): the outbound bridge (SMTP in, provider HTTP
+        # APIs out) and the inbound bridge (HTTP in, LMTP out, with the pause switch INBOUND_BRIDGE_PAUSE_FILE).
         outbound-bridge = cmlr.packages.${system}.outbound-bridge;
+        inbound-bridge = cmlr.packages.${system}.inbound-bridge;
         stalwart-cli = nixpkgs-stalwart-cli.legacyPackages.${system}.stalwart-cli;
       });
 
@@ -118,7 +119,7 @@
           # a package that no longer exists fails here without building either program.
           mail-plan-tools = pkgs.writeText "nixmail-plan-tools-drvpaths"
             (builtins.unsafeDiscardStringContext
-              "${self.packages.${system}.cmlp.drvPath}\n${self.packages.${system}.cmlu.drvPath}\n${self.packages.${system}.cmlq.drvPath}\n${self.packages.${system}.cmlw.drvPath}\n${self.packages.${system}.outbound-bridge.drvPath}\n${self.packages.${system}.stalwart-cli.drvPath}\n");
+              "${self.packages.${system}.cmlp.drvPath}\n${self.packages.${system}.cmlu.drvPath}\n${self.packages.${system}.cmlq.drvPath}\n${self.packages.${system}.cmlw.drvPath}\n${self.packages.${system}.outbound-bridge.drvPath}\n${self.packages.${system}.inbound-bridge.drvPath}\n${self.packages.${system}.stalwart-cli.drvPath}\n");
 
           # All four modules composed into one system. They share the `nixmail.*`
           # namespace, so this is what catches a collision between two of them —

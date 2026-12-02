@@ -11,10 +11,10 @@ modules get an evaluation check. `nix flake check` runs three things:
 
 | check | what it establishes |
 |---|---|
-| `inbound-bridge-tests` | Moved with the code to [corbet-mail/cmlr](https://forge.corbet.ch/corbet-mail/cmlr) (15 tests over the HTTP→LMTP bridge) |
-| `outbound-bridge-tests` | Moved with the code to [corbet-mail/cmlr](https://forge.corbet.ch/corbet-mail/cmlr) (21 tests over the SMTP→HTTP bridge) |
+| `inbound-bridge-tests` | Moved with the code to [corbet-mail/cmlr](https://forge.corbet.ch/corbet-mail/cmlr) (the HTTP→LMTP bridge's suite) |
+| `outbound-bridge-tests` | Moved with the code to [corbet-mail/cmlr](https://forge.corbet.ch/corbet-mail/cmlr) (the SMTP→HTTP bridge's suite) |
 | `modules-evaluate` | all four modules composed into one NixOS system, which is what catches a collision in the shared `nixmail.*` namespace |
-| `mail-plan-tools` | the three packages of the mail plan pipeline (`packages.<system>.cmlu` from corbet-mail/cmlu, `packages.<system>.cmlp` from corbet-mail/cmlp, `packages.<system>.stalwart-cli` pinned on its own nixpkgs revision) evaluate; none is built |
+| `mail-plan-tools` | the packages of the mail plan pipeline (`packages.<system>.cmlu`, `.cmlp`, `.cmlq` and `.cmlw` from their corbet-mail repositories, `packages.<system>.stalwart-cli` pinned on its own nixpkgs revision) and the two bridges of corbet-mail/cmlr (`packages.<system>.outbound-bridge`, `packages.<system>.inbound-bridge`) evaluate; none is built |
 
 Both suites are stdlib `unittest`, run offline, and send no mail.
 
