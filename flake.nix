@@ -52,13 +52,31 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    # cmlf: the mail filter family (the Sieve rule applier and generator), `packages.<system>.cmlf`.
+    cmlf = {
+      url = "git+https://forge.corbet.ch/corbet-mail/cmlf.git";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    # cmlk: the mail keys and certificates family (the internal certificate applier), `packages.<system>.cmlk`.
+    cmlk = {
+      url = "git+https://forge.corbet.ch/corbet-mail/cmlk.git";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    # cmlm: the mail metrics family (the metrics settings applier), `packages.<system>.cmlm`.
+    cmlm = {
+      url = "git+https://forge.corbet.ch/corbet-mail/cmlm.git";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     # The upstream management CLI, pinned on its own: its version has to speak the protocol of the Stalwart server it
     # talks to (stalwart-cli 1.0.14 is the one verified against server 1.2.1; the main nixpkgs of this flake carries an
     # older one, nixos-unstable already a 2.x). A bump of this input is a deliberate step, checked against the server.
     nixpkgs-stalwart-cli.url = "github:NixOS/nixpkgs/59de3888742687e1d2c2a2cbd3e07dd08ea89130";
   };
 
-  outputs = { self, nixpkgs, nixhost, cmlr, cmlp, cmlu, cmlq, cmlw, nixpkgs-stalwart-cli }:
+  outputs = { self, nixpkgs, nixhost, cmlr, cmlp, cmlu, cmlq, cmlw, cmlf, cmlk, cmlm, nixpkgs-stalwart-cli }:
     let
       lib = nixpkgs.lib;
       supportedSystems = [ "x86_64-linux" "aarch64-linux" ];
@@ -100,6 +118,9 @@
         cmlu = cmlu.packages.${system}.cmlu;
         cmlq = cmlq.packages.${system}.cmlq;
         cmlw = cmlw.packages.${system}.cmlw;
+        cmlf = cmlf.packages.${system}.cmlf;
+        cmlk = cmlk.packages.${system}.cmlk;
+        cmlm = cmlm.packages.${system}.cmlm;
         # The two bridges of cmlr as the deploying side runs them (bin/cmlr-<bridge>): the outbound bridge (SMTP in, provider HTTP
         # APIs out) and the inbound bridge (HTTP in, LMTP out, with the pause switch INBOUND_BRIDGE_PAUSE_FILE).
         outbound-bridge = cmlr.packages.${system}.outbound-bridge;
@@ -119,7 +140,17 @@
           # a package that no longer exists fails here without building either program.
           mail-plan-tools = pkgs.writeText "nixmail-plan-tools-drvpaths"
             (builtins.unsafeDiscardStringContext
-              "${self.packages.${system}.cmlp.drvPath}\n${self.packages.${system}.cmlu.drvPath}\n${self.packages.${system}.cmlq.drvPath}\n${self.packages.${system}.cmlw.drvPath}\n${self.packages.${system}.outbound-bridge.drvPath}\n${self.packages.${system}.inbound-bridge.drvPath}\n${self.packages.${system}.stalwart-cli.drvPath}\n");
+              "${self.packages.${system}.cmlp.drvPath}
+${self.packages.${system}.cmlu.drvPath}
+${self.packages.${system}.cmlq.drvPath}
+${self.packages.${system}.cmlw.drvPath}
+${self.packages.${system}.cmlf.drvPath}
+${self.packages.${system}.cmlk.drvPath}
+${self.packages.${system}.cmlm.drvPath}
+${self.packages.${system}.outbound-bridge.drvPath}
+${self.packages.${system}.inbound-bridge.drvPath}
+${self.packages.${system}.stalwart-cli.drvPath}
+");
 
           # All four modules composed into one system. They share the `nixmail.*`
           # namespace, so this is what catches a collision between two of them —
