@@ -40,13 +40,25 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    # The mail queue family (today the spool watchdog, the second line for the inbound spooler): `packages.<system>.cmlq`.
+    cmlq = {
+      url = "git+https://forge.corbet.ch/corbet-mail/cmlq.git";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    # The mail web family (today the Bulwark settings sync): `packages.<system>.cmlw`.
+    cmlw = {
+      url = "git+https://forge.corbet.ch/corbet-mail/cmlw.git";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     # The upstream management CLI, pinned on its own: its version has to speak the protocol of the Stalwart server it
     # talks to (stalwart-cli 1.0.14 is the one verified against server 1.2.1; the main nixpkgs of this flake carries an
     # older one, nixos-unstable already a 2.x). A bump of this input is a deliberate step, checked against the server.
     nixpkgs-stalwart-cli.url = "github:NixOS/nixpkgs/59de3888742687e1d2c2a2cbd3e07dd08ea89130";
   };
 
-  outputs = { self, nixpkgs, nixhost, cmlr, cmlp, cmlu, nixpkgs-stalwart-cli }:
+  outputs = { self, nixpkgs, nixhost, cmlr, cmlp, cmlu, cmlq, cmlw, nixpkgs-stalwart-cli }:
     let
       lib = nixpkgs.lib;
       supportedSystems = [ "x86_64-linux" "aarch64-linux" ];
@@ -82,10 +94,12 @@
       systemManagerModules.clients = ./modules/clients.nix;
 
       # The programs of the mail plan pipeline (cmlu renders the people into the plan and the signatures, cmlp diffs and applies the plan), as packages (a deploying side builds an image or a unit from them):
-      # `stalwart-cli snapshot ... | cmlp diff ...` and `cmlp render ... | stalwart-cli apply --stdin`.
+      # `stalwart-cli snapshot ... | cmlp diff ...` (`bin/cmlp-drift` of the cmlp package wraps that pair as the read-only drift report) and `cmlp render ... | stalwart-cli apply --stdin`.
       packages = forAllSystems (system: {
         cmlp = cmlp.packages.${system}.cmlp;
         cmlu = cmlu.packages.${system}.cmlu;
+        cmlq = cmlq.packages.${system}.cmlq;
+        cmlw = cmlw.packages.${system}.cmlw;
         stalwart-cli = nixpkgs-stalwart-cli.legacyPackages.${system}.stalwart-cli;
       });
 
