@@ -1,165 +1,355 @@
 # nixmail
 
-A self-hosted mail stack for a single small NixOS box: Stalwart (unified
-IMAP/JMAP/SMTP), a webmail frontend, and the two small glue daemons that
-make outbound and inbound delivery work on an IPv6-only host sitting
-behind an HTTP-only inbound mail route.
+A self-hosted mail stack for a small NixOS host: Stalwart (IMAP, JMAP, SMTP
+submission), the Bulwark webmail frontend, and two bridge daemons that let a
+mail server work on a host with unusual outbound and inbound delivery paths.
+Identity — an LDAP directory and an OIDC/SSO provider — is not provided by
+this repository; the Stalwart module contains an LDAP *client* configuration
+that can be pointed at any directory server.
 
-**Status: alpha.** Four NixOS modules, plus two bridge daemons that are real
-programs rather than configuration — so the daemons get real tests and the
-modules get an evaluation check. `nix flake check` runs three things:
+The repository also re-exports the mail tools from the corbet-mail
+repositories (plan render/diff/apply, user rendering, queue watchdog, web
+settings sync, Sieve rules, certificates and metrics) and a client-tool
+catalogue as packages and options. All service modules are independent
+NixOS modules: there is no shared core that has to be imported first.
 
-| check | what it establishes |
+## Repository layout
+
+```text
+flake.nix                        # modules, packages, checks, formatter
+lib/clients.nix                  # client tool catalogue (pacman/nixpkgs data)
+modules/stalwart.nix             # Stalwart mail server
+modules/bulwark.nix              # Bulwark webmail container
+modules/outbound-bridge.nix      # SMTP -> HTTPS-API relay
+modules/inbound-bridge.nix       # HTTP -> LMTP relay
+modules/clients.nix              # client tool selection options
+examples/host/configuration.nix  # minimal composition used by the eval check
+```
+
+## Flake outputs
+
+Each service module is exported as a `nixosModules` entry. Option names with
+hyphens keep their quoted attribute names.
+
+| Output | Contents |
 |---|---|
-| `inbound-bridge-tests` | Moved with the code to [corbet-mail/cmlr](https://forge.corbet.ch/corbet-mail/cmlr) (the HTTP→LMTP bridge's suite) |
-| `outbound-bridge-tests` | Moved with the code to [corbet-mail/cmlr](https://forge.corbet.ch/corbet-mail/cmlr) (the SMTP→HTTP bridge's suite) |
-| `modules-evaluate` | all four modules composed into one NixOS system, which is what catches a collision in the shared `nixmail.*` namespace |
-| `mail-plan-tools` | the packages of the mail plan pipeline (`packages.<system>.cmlu`, `.cmlp`, `.cmlq` and `.cmlw` from their corbet-mail repositories, `packages.<system>.stalwart-cli` pinned on its own nixpkgs revision) and the two bridges of corbet-mail/cmlr (`packages.<system>.outbound-bridge`, `packages.<system>.inbound-bridge`) evaluate; none is built |
+| `nixosModules.stalwart` | Stalwart module (takes `probeFact`/`collectProbes` from the `nixhost` input) |
+| `nixosModules.bulwark` | Bulwark webmail module |
+| `nixosModules."outbound-bridge"` | Outbound bridge module |
+| `nixosModules."inbound-bridge"` | Inbound bridge module |
+| `nixosModules.clients` | Client tool selection options (publishes package intent, installs nothing) |
+| `systemManagerModules.clients` | The same `modules/clients.nix` file for system-manager |
+| `packages.<system>.cmlp` | Mail plan diff/apply tool |
+| `packages.<system>.cmlu` | Mail user/plan render tool |
+| `packages.<system>.cmlq` | Mail queue tool |
+| `packages.<system>.cmlw` | Mail web settings-sync tool |
+| `packages.<system>.cmlf` | Mail filter (Sieve) tool |
+| `packages.<system>.cmlk` | Mail keys/certificates tool |
+| `packages.<system>.cmlm` | Mail metrics settings tool |
+| `packages.<system>.outbound-bridge` | Outbound bridge program from cmlr |
+| `packages.<system>.inbound-bridge` | Inbound bridge program from cmlr |
+| `packages.<system>.stalwart-cli` | Management CLI, pinned on a separate nixpkgs revision |
+| `checks.<system>.*` | Four evaluation checks, described below |
+| `formatter.<system>` | `nixpkgs-fmt` |
 
-Both suites are stdlib `unittest`, run offline, and send no mail.
+`supportedSystems` is `x86_64-linux` and `aarch64-linux`. The flake exports
+no `nixosConfigurations`, no overlays and no `lib` output.
 
-What they pin is deliberately the set of behaviours that fail **silently**. A
-status mapped the wrong way does not raise — it makes a caller retry a hard
-refusal forever, or discard a message that only needed retrying. An allow-list
-that widens by accident does not raise either: it turns a listener holding a paid
-provider account's credentials into an open relay, which is the incident the
-outbound bridge's own comments record from an earlier version that defaulted its
-bind address to `0.0.0.0`. Both are proven in the failing direction — widen the
-default and two tests fail, one of them by observing a rejected client reach the
-relay chain.
+## What the modules do
 
-Still stronger than any of it: all four modules run in a real production
-deployment (a small single-node host, outside this repo), and outbound and
-inbound mail have both been proven end to end with real messages through it.
-What remains missing is a `nixosTest` exercising actual service startup — these
-checks test units and daemons, not a booted machine. See "What's shipped" and
-"Out of scope" below for the precise line.
+- **`stalwart`** renders Stalwart's 0.16 registry-object configuration
+  (domains, listeners, LDAP directory client, TLS certificate, MTA routing,
+  CORS, web UI, spam rules) as an NDJSON apply-plan and applies it with
+  `stalwart-cli`. The plan is create-only and intended for a fresh database:
+  a guard detects domains from the plan already present in the database and
+  then refuses to apply again. A separate settings plan carries idempotent
+  `update` operations (size limits and similar mutable values) and is
+  re-applied when the rendered values change. DKIM keys are not rendered.
+- **`bulwark`** runs the upstream Bulwark OCI image as a rootless podman
+  container. By default the image is fetched at build time
+  (`dockerTools.pullImage`) and loaded from the Nix store at runtime, so the
+  target host never contacts the container registry. Setting
+  `imageFile = null` switches to a normal runtime pull.
+- **`outbound-bridge`** accepts SMTP from the mail server and re-sends each
+  message through an ordered chain of HTTPS transactional-mail provider
+  APIs, stopping at the first success. If every provider fails it returns an
+  SMTP retry status. The program lives in the `cmlr` repository; this module
+  deploys it.
+- **`inbound-bridge`** accepts an HTTP POST containing a raw message and
+  delivers it through LMTP, one transaction per recipient, mapping the LMTP
+  result to an HTTP status. It does no parsing, Sieve or alias resolution.
+  The program lives in `cmlr`; this module deploys it.
+- **`clients`** is an option surface only. It maps a selection of client
+  tools to Arch `pacman`, AUR and nixpkgs package names, and names any
+  selected tool that nixpkgs does not package. It installs nothing.
 
-## Scope
+## Options
 
-nixmail covers mail transport, webmail, and the two delivery bridges
-ONLY. **Identity — an LDAP directory and OIDC/SSO — is explicitly out of
-scope** and lives in a separate identity project. Nothing in this repo
-ships, bundles, or requires a specific directory implementation:
-Stalwart's `nixmail.stalwart.ldap.*` options (`url`, `baseDn`,
-`bindDn`, `bindPasswordFile`, the search filters, the attribute
-mappings) stand entirely on their own, so any LDAP-speaking directory
-can back it — one from a separate identity project, or an unrelated
-external LDAP server. This repo does not provide, and has never
-provided, a directory server, an OIDC/SSO provider, or a password
-manager.
+### `nixmail.stalwart`
 
-## What this is
+#### Core
 
-The mechanism behind a real, live self-hosted deployment: a mail server
-authenticates every user against an LDAP directory it does not itself
-provide (no internal user store), a webmail frontend talks to the mail
-server's JMAP API directly, and two small Python bridges glue the mail
-server to the outside world on a host that can't do plain inbound/outbound
-SMTP the normal way:
-
-- **outbound-bridge**: SMTP→HTTPS relay. The mail server relays outbound
-  mail to this bridge as if it were an ordinary smarthost; the bridge
-  re-sends each message through a configurable, ordered chain of
-  HTTPS-based transactional-mail providers, trying each in turn and
-  stopping at the first success — never delivering the same message twice.
-- **inbound-bridge**: HTTP→LMTP relay. Something that can only speak HTTP
-  (the motivating case: a Cloudflare Email Routing Worker, which never
-  opens a raw socket) POSTs a raw message here; this bridge hands it to
-  the mail server's local LMTP listener, one transaction per recipient,
-  and maps the LMTP result back onto a retry-or-don't-retry HTTP status.
-
-Every module wraps a specific real upstream (Stalwart, Bulwark) — none of
-them hide behind an invented abstract role name. See each module's own
-header comment for why: a generic interface with exactly one
-implementation behind it documents a boundary that doesn't exist yet.
-
-## What's shipped
-
-All four live under `modules/` and are exported from `flake.nix` as
-`nixosModules.<name>`. Each is independent — there is no shared "core" to
-opt into first, unlike some sibling nix* repos (nixnet's engine+providers
-shape doesn't apply here: these are four separate services, not one
-engine with pluggable transports).
-
-Beside the modules, `packages.<system>.cmlu`, `packages.<system>.cmlp` and `packages.<system>.stalwart-cli` expose the mail plan pipeline (cmlu renders the people into the plan accounts and the per-address signatures)
-(`stalwart-cli snapshot ... | cmlp diff ...`, see corbet-mail/cmlp) for a deploying side to put into an image or onto a host.
-
-| `nixosModules.<name>` | Option namespace | Wraps | Notes |
+| Option | Type | Default | Purpose |
 |---|---|---|---|
-| `stalwart` | `nixmail.stalwart` | Stalwart 0.16.x (own module, not nixpkgs' `services.stalwart`, which still targets Stalwart's abandoned 0.15 TOML config shape) | Renders Stalwart's post-0.15 registry-object config (domains, listeners, an LDAP directory client, TLS, MTA routing, CORS, webui, spam rules) as an NDJSON apply-plan applied once via `stalwart-cli`. The `ldap.*` options describe a directory *client* only — url, base DN, bind DN, bind-password file, search filters, attribute mappings — with no directory server bundled or assumed; point them at any LDAP-speaking directory (see "Scope" above). **Create-only, bootstrap-only — not a reconciler**: re-applying to an already-configured database is refused, not merged. Changing options after first boot does not reach a live server; reconcile by hand with `stalwart-cli`. DKIM is out of scope (manual step). `domains` is a real `attrsOf` submodule — every configured domain's `catchAll`/`subAddressing` reaches the rendered plan, checked directly in the eval test. |
-| `bulwark` | `nixmail.bulwark` | [Bulwark](https://github.com/bulwark-app) webmail (JMAP client, shipped upstream only as an OCI image) | Runs it as a rootless podman container. Bakes the OCI image into the Nix store at *build* time (`dockerTools.pullImage`) instead of pulling at runtime — the generalizable fix for any IPv4-only registry being unreachable from an IPv6-only host. Documents the JMAP-session-returns-absolute-URLs trap that silently breaks attachments/EventSource behind a loopback backend URL. |
-| `outbound-bridge` | `nixmail.outboundBridge` | corbet-mail/cmlr (`outbound-bridge/bridge.py`, aiosmtpd) | No upstream equivalent exists — providers ship client libraries, not an SMTP-shaped protocol translator. `bindHost` is always itself permitted to relay, unconditionally, on top of whatever `allowedClients` adds — without that, setting `bindHost` to the host's own non-loopback address (as its own docs tell you to, when the mail server's anti-SSRF guard rejects a loopback relay target) while leaving `allowedClients` at its loopback-only default rejected every relay attempt. `bindHost` is hard-asserted non-wildcard (aiosmtpd's `Controller` takes exactly one bind address — "bind everywhere" replaces, not adds to, the loopback exposure). |
-| `inbound-bridge` | `nixmail.inboundBridge` | corbet-mail/cmlr (`inbound-bridge/bridge.py`, stdlib `http.server` + `smtplib`) | Deliberately dumb: no parsing, no Sieve, no alias resolution — all of that stays the mail server's job. Refuses to start with no secret configured unless `allowUnauthenticated` is explicitly set (a real gap in the deployment this was extracted from: an empty secret used to just log a warning and run open). Only ever declares soft (`after`) ordering on the mail server's unit, never `requires` — the relationship is a live, retried network call, not a boot-order dependency. |
+| `nixmail.stalwart.enable` | boolean | `false` | Enable the Stalwart module. |
+| `nixmail.stalwart.package` | package | `pkgs.stalwart_0_16` | Server package; the rendered plan targets one registry schema. |
+| `nixmail.stalwart.cliPackage` | package | `pkgs.stalwart-cli` | CLI used by the bootstrap and settings units and for manual work. |
+| `nixmail.stalwart.user` | string | `"stalwart-mail"` | System user the server runs as. |
+| `nixmail.stalwart.group` | string | `"stalwart-mail"` | System group the server runs as. |
+| `nixmail.stalwart.uid` | null or integer | uid of `nixiam.posix.identities.<user>`, else `null` | Numeric uid for the service user; explicit values win. |
+| `nixmail.stalwart.gid` | null or integer | `nixiam.posix.groups.<group>`, else the resolved gid of `nixiam.posix.identities.<group>`, else `null` | Numeric gid for the service group. |
+| `nixmail.stalwart.stateDir` | path | `"/var/lib/stalwart-mail"` | Base state directory, realized through systemd `StateDirectory=`. |
+| `nixmail.stalwart.dataDir` | path | `<stateDir>/data` | RocksDB store path written into `config.json`. |
+| `nixmail.stalwart.domains` | attribute set of submodule | `{ }` | Mail domains, keyed by domain name; the bootstrap plan renders from this. |
+| `nixmail.stalwart.defaultDomain` | string | required | Key of `domains` used as `SystemSettings.defaultDomainId`. |
+| `nixmail.stalwart.publicHostname` | string | `"mail.example.org"` | `SystemSettings.defaultHostname`. |
+| `nixmail.stalwart.httpPublicUrl` | string | required | Public HTTPS origin exported as `STALWART_PUBLIC_URL` and advertised in the JMAP session. |
+| `nixmail.stalwart.listeners` | attribute set of submodule | lmtp `127.0.0.1:2424`, submission `127.0.0.1:587`, imap `127.0.0.1:143`, http `127.0.0.1:8080` | Loopback-bound listeners. |
+| `nixmail.stalwart.publicListeners.enable` | boolean | `false` | Create the four public TLS listeners (IMAPS 993, SMTPS 465, Submission 587, POP3S 995). |
+| `nixmail.stalwart.publicListeners.bindAddress` | string | `"[::]"` | Bind address for the four public listeners, concatenated with `:<port>`. |
+| `nixmail.stalwart.forceOutboundThroughSmarthost` | boolean | `true` when `smarthost` is set, else `false` | Install an `MtaOutboundStrategy` routing every non-local message through `smarthost`. |
+| `nixmail.stalwart.permissiveCors` | boolean | `false` | Set `Http.usePermissiveCors` (wildcard Access-Control-Allow-Origin). |
+| `nixmail.stalwart.dependsOnUnits` | list of strings | `[ ]` | Units the server is ordered after (`after`, not `wants`/`requires`). |
+| `nixmail.stalwart.openFirewall` | boolean | `false` | Open TCP 993/465/587/995 when `publicListeners.enable` is also set. |
 
-Every module accepts secrets exclusively as `*File`/`*EnvFile` options
-(an `EnvironmentFile` or a plain path) — none of them assume any
-particular secrets-delivery backend (sops, cloud instance metadata,
-anything else). None of them hardcode a domain, hostname, IP address, or
-account identifier; every example in this README uses `example.org` /
-`192.0.2.0/24`-style placeholders.
+#### `nixmail.stalwart.domains.<name>`
 
-## What's not shipped yet
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `...domains.<name>.enable` | boolean | `true` | Emit this domain's `create` operation in the bootstrap plan. |
+| `...domains.<name>.catchAll` | null or string | `null` | Address that receives mail for unrecognized recipients at the domain. |
+| `...domains.<name>.subAddressing` | boolean | `true` | Accept RFC 5233 `user+tag@domain` sub-addressing. |
 
-- **Cloudflare Workers** (inbound-routing worker, JMAP-CORS worker) —
-  part of the reference deployment's mechanism but not part of this repo.
-  Not started.
-- **A real NixOS VM test** (`nixosTest`) exercising the modules against
-  actual service startup, not just `evalModules`. Not started.
-- **`docs/design.md`** — the option-surface-vs-runtime-state writeup
-  nixnet has as `docs/providers.md`. Not started; each module's own
-  header comment is the design doc for now.
-- **`systemManagerModules`** — nixnet ships both `nixosModules` and
-  `systemManagerModules` for the same files. Not evaluated for nixmail;
-  several of these modules touch primitives (`users.users`, `boot.*`
-  via `dockerTools`) that may not map cleanly onto system-manager's
-  smaller surface. Unassessed, not attempted.
+#### `nixmail.stalwart.listeners.<name>`
 
-## Quickstart
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `...listeners.<name>.protocol` | one of `smtp`, `imap`, `pop3`, `lmtp`, `http` | required | Service the listener speaks. |
+| `...listeners.<name>.bind` | string | required | `host:port` or `[ipv6]:port` literal. |
+| `...listeners.<name>.useTls` | boolean | `false` | Whether TLS is available on the listener. |
+| `...listeners.<name>.tlsImplicit` | boolean | `false` | Implicit TLS (`true`) versus STARTTLS (`false` with `useTls`). |
+
+#### TLS and ACME
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixmail.stalwart.tls.certificateFile` | null or path | `null` | Externally managed certificate chain (PEM). |
+| `nixmail.stalwart.tls.keyFile` | null or path | `null` | Private key matching `certificateFile`. |
+| `nixmail.stalwart.acme.enable` | boolean | `false` | Manage certificates through `security.acme` with a DNS-01 challenge. |
+| `nixmail.stalwart.acme.email` | string | required | Let's Encrypt account contact address. |
+| `nixmail.stalwart.acme.hostname` | string | required | Certificate name and `security.acme.certs.<name>` key. |
+| `nixmail.stalwart.acme.extraDomainNames` | list of strings | `[ ]` | Additional subject alternative names. |
+| `nixmail.stalwart.acme.dnsProvider` | string | `"cloudflare"` | lego DNS provider name. |
+| `nixmail.stalwart.acme.credentialsFile` | null or path | `null` | Environment file with the DNS provider credentials. |
+| `nixmail.stalwart.acme.dnsResolver` | null or string | `null` | `host:port` resolver lego queries for the propagation check. |
+
+#### Smarthost
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixmail.stalwart.smarthost` | null or submodule | `null` | Outbound relay route; `null` attempts direct MX delivery. |
+| `...smarthost.host` | string | required | Address of the outbound relay. |
+| `...smarthost.port` | port | `587` | Relay port. |
+| `...smarthost.protocol` | string | `"smtp"` | Relay protocol. |
+| `...smarthost.implicitTls` | boolean | `false` | Use implicit TLS to the relay. |
+| `...smarthost.allowInvalidCerts` | boolean | `true` | Skip certificate validation when connecting to the relay. |
+| `...smarthost.name` | string | `"smarthost"` | Registry object name, also referenced by the routing expression. |
+
+#### LDAP directory client
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixmail.stalwart.ldap.url` | string | `"ldap://127.0.0.1:3890"` | LDAP URL of the directory. |
+| `nixmail.stalwart.ldap.baseDn` | string | required | Directory base DN. |
+| `nixmail.stalwart.ldap.bindDn` | null or string | `null` (resolves to `uid=admin,ou=people,<baseDn>`) | Bind DN used for the search. |
+| `nixmail.stalwart.ldap.bindPasswordFile` | path | required | File containing the bind password; only the path is rendered. |
+| `nixmail.stalwart.ldap.description` | string | `"External LDAP directory"` | Description on the Directory registry object. |
+| `nixmail.stalwart.ldap.mailGroupDn` | string | `cn=mail,ou=groups,<baseDn>` | Group whose membership gates mail delivery. |
+| `nixmail.stalwart.ldap.filterLogin` | string | lookup by uid, primary mail, or alias attributes | Filter used to find a principal by login name. |
+| `nixmail.stalwart.ldap.filterMailbox` | string | membership in `mailGroupDn` plus primary mail/alias match | Filter deciding whether an address may receive mail. |
+| `nixmail.stalwart.ldap.filterMemberOf` | string | group lookup by `uniqueMember` | Filter used for group-membership lookups. |
+| `nixmail.stalwart.ldap.groupClass` | string | `"groupOfUniqueNames"` | objectClass of group entries. |
+| `nixmail.stalwart.ldap.attrEmail` | list of strings | `[ "mail" ]` | Attribute(s) holding a primary email address. |
+| `nixmail.stalwart.ldap.attrEmailAlias` | list of strings | `[ ]` | Attribute(s) holding secondary email addresses. |
+| `nixmail.stalwart.ldap.attrMemberOf` | list of strings | `[ "memberOf" ]` | Attribute(s) exposing group memberships. |
+| `nixmail.stalwart.ldap.attrSecret` | list of strings | `[ "dummyStalwartSecret" ]` | Placeholder secret attribute required by the registry schema. |
+| `nixmail.stalwart.ldap.poolMaxConnections` | positive integer | `10` | LDAP connection pool size. |
+
+#### Offline resources and build workarounds
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixmail.stalwart.offlineResources.webui` | null or path | build-time fetched web UI archive | Store path of the admin/account web UI asset; `null` lets Stalwart fetch it at runtime. |
+| `nixmail.stalwart.offlineResources.webuiSource` | attribute set of strings | `{ url, hash, version }` of the pinned web UI release | Read-only description of the web UI pin. |
+| `nixmail.stalwart.offlineResources.webuiUrlPrefixes` | list of strings | `[ "/admin" "/account" ]` | HTTP path prefixes the web UI is mounted under. |
+| `nixmail.stalwart.offlineResources.spamFilterRules` | null or path | build-time fetched ruleset | Store path of the spam-filter ruleset; `null` fetches at runtime. |
+| `nixmail.stalwart.offlineResources.spamFilterRulesSource` | attribute set of strings | `{ url, hash, version }` of the pinned ruleset | Read-only description of the ruleset pin. |
+| `nixmail.stalwart.workarounds.dropSystemJemalloc` | boolean | `false` | Rebuild `package` without `pkgs.rust-jemalloc-sys` in `buildInputs`. |
+| `nixmail.stalwart.workarounds.skipCargoCheck` | boolean | `false` | Rebuild `package` with `doCheck = false`. |
+
+#### Recovery admin and bootstrap
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixmail.stalwart.recoveryAdmin.enable` | boolean | `true` | Provide the break-glass admin credential and use it for the bootstrap unit. |
+| `nixmail.stalwart.recoveryAdmin.username` | string | `"recovery-admin"` | Username portion of `STALWART_RECOVERY_ADMIN`. |
+| `nixmail.stalwart.recoveryAdmin.passwordFile` | path | required | File read at every service start for the recovery-admin password. |
+| `nixmail.stalwart.bootstrap.enable` | boolean | `true` | Run the create-only bootstrap unit. |
+| `nixmail.stalwart.bootstrap.markerFile` | path | `<stateDir>/.applied-plan` | Records the hash of the last applied bootstrap plan. |
+| `nixmail.stalwart.bootstrap.readinessTimeout` | positive integer | `120` | Seconds to poll for the management API (every 2 s). |
+| `nixmail.stalwart.bootstrap.continueOnError` | boolean | `true` | Pass `--continue-on-error` to `stalwart-cli apply`. |
+| `nixmail.stalwart.bootstrap.extraPlanOps` | list of attribute sets | `[ ]` | Additional raw registry operations appended to the bootstrap plan. |
+
+#### Size limits and settings plan
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixmail.stalwart.limits.markerFile` | path | `<stateDir>/.applied-settings` | Records the hash of the last applied settings plan. |
+| `nixmail.stalwart.limits.smtpMaxMessageSize` | null or positive integer | `null` | Wire-format message size accepted by SMTP/LMTP and advertised in `SIZE`. |
+| `nixmail.stalwart.limits.smtpMaxMessageSizeByPort` | attribute set of positive integers | `{ }` | Per-listener overrides keyed by local port. |
+| `nixmail.stalwart.limits.emailMaxMessageSize` | null or positive integer | `null` | Largest assembled message the JMAP layer submits, in wire bytes. |
+| `nixmail.stalwart.limits.emailMaxAttachmentSize` | null or positive integer | `null` | Summed attachment size in raw octets. |
+| `nixmail.stalwart.limits.jmapMaxUploadSize` | null or positive integer | `null` | Largest single JMAP upload in raw octets. |
+| `nixmail.stalwart.limits.jmapUploadQuota` | null or positive integer | `null` | Per-account temporary upload quota in bytes. |
+| `nixmail.stalwart.limits.imapMaxRequestSize` | null or positive integer | `null` | Largest IMAP request in wire bytes (`APPEND` ceiling). |
+| `nixmail.stalwart.limits.restartServerAfterApply` | boolean | `true` | Restart `stalwart.service` after the settings plan is applied. |
+| `nixmail.stalwart.limits.extraSettingsOps` | list of attribute sets | `[ ]` | Additional idempotent `update` operations for the settings plan. |
+
+#### Queue monitor
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixmail.stalwart.queueMonitor.enable` | boolean | `false` | Run a timer and unit that fail when outbound mail is stuck in the queue. |
+| `nixmail.stalwart.queueMonitor.maxAgeMinutes` | positive integer | `30` | Age after which a queued message makes the unit fail. |
+| `nixmail.stalwart.queueMonitor.interval` | string | `"*:0/15"` | systemd `OnCalendar` expression for the check. |
+
+### `nixmail.bulwark`
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixmail.bulwark.enable` | boolean | `false` | Enable the Bulwark container. |
+| `nixmail.bulwark.image.name` | string | `"ghcr.io/bulwarkmail/webmail"` | Container image repository, without tag or digest. |
+| `nixmail.bulwark.image.tag` | string | `"1.7.3"` | Human-readable image tag. |
+| `nixmail.bulwark.image.digest` | string | `"sha256:a8a66a19bd038b695d18c354ef33fd978b48191d2cdc1caced6e805346fbf030"` | Manifest-index digest the build-time image pull uses. |
+| `nixmail.bulwark.image.sha256` | string | `"sha256-jpeQ35LLsvlqgpjboiQEdZBiaTL316pxS4pfWxpgBm8="` | Expected fixed-output hash of the pulled image tarball. |
+| `nixmail.bulwark.imageFile` | null or path | image tarball built by `dockerTools.pullImage` | Store path loaded by podman; `null` pulls at runtime instead. |
+| `nixmail.bulwark.listenAddress` | string | `"127.0.0.1"` | Host address the container port is published on. |
+| `nixmail.bulwark.port` | port | `3000` | Host port mapped to the container's fixed internal port 3000. |
+| `nixmail.bulwark.jmapServerUrl` | string | required | Public, browser-reachable JMAP origin Bulwark is configured against. |
+| `nixmail.bulwark.appName` | string | `"Webmail"` | Branding name in the UI title bar and PWA manifest. |
+| `nixmail.bulwark.oidc.enable` | boolean | `false` | Enable Bulwark's OIDC environment surface. |
+| `nixmail.bulwark.oidc.issuerUrl` | string | required | OIDC issuer URL used for endpoint discovery. |
+| `nixmail.bulwark.oidc.clientId` | string | `"webmail"` | OAuth `client_id`. |
+| `nixmail.bulwark.oidc.onlySso` | boolean | `false` | Hide the username/password form and force SSO. |
+| `nixmail.bulwark.stateDir` | path | required | Host directory bind-mounted at `/app/data`. |
+| `nixmail.bulwark.environmentFile` | path | required | Environment file supplying `SESSION_SECRET` (and optionally `OAUTH_CLIENT_SECRET`). |
+| `nixmail.bulwark.dependsOnUnits` | list of strings | `[ ]` | Units the container is ordered after and requires. |
+| `nixmail.bulwark.memoryMax` | string | `"256M"` | Memory cap passed to podman `--memory` and, when `slice` is set, to the slice's `MemoryMax=`. |
+| `nixmail.bulwark.slice` | null or string | `null` | systemd slice to place the unit in; bare name or full unit name accepted. |
+| `nixmail.bulwark.manageBackend` | boolean | `true` | Set `virtualisation.podman.enable` and `virtualisation.oci-containers.backend`. |
+| `nixmail.bulwark.backend` | one of `podman`, `docker` | `"podman"` | OCI backend used when `manageBackend` is true. |
+| `nixmail.bulwark.settings` | attribute set of strings | `{ }` | Extra environment variables; typed options win over the same keys. |
+
+### `nixmail.outboundBridge`
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixmail.outboundBridge.enable` | boolean | `false` | Enable the outbound bridge. |
+| `nixmail.outboundBridge.package` | package | `pkgs.python3` with `aiosmtpd`, `httpx` and `dnspython` | Interpreter and package set the bridge runs under. |
+| `nixmail.outboundBridge.port` | port | `2525` | SMTP port the bridge listens on. |
+| `nixmail.outboundBridge.bindHost` | string | `"127.0.0.1"` | Address the SMTP listener binds; a wildcard is rejected. |
+| `nixmail.outboundBridge.bindInterface` | null or string | `null` | Resolve `bindHost` from `config.nixhost.resources.net.<interface>.addresses.<role>`. |
+| `nixmail.outboundBridge.bindInterfaceRole` | string | `"lan"` | Role key used with `bindInterface`. |
+| `nixmail.outboundBridge.allowedClients` | list of strings | loopback IPv4 `/32` and IPv6 `/128` | Additional source addresses or CIDRs allowed to relay; `bindHost` is always added. |
+| `nixmail.outboundBridge.keysEnvFile` | path | required | Environment file with provider API keys. |
+| `nixmail.outboundBridge.dependsOnUnits` | list of strings | `[ ]` | Units this service is ordered after and requires. |
+| `nixmail.outboundBridge.relayChain` | null or list of relay names | `null` | Ordered provider override; `null` uses the built-in order. |
+| `nixmail.outboundBridge.defaultRelayChain` | list of relay names | computed from `bridge.py`'s `DEFAULT_CHAIN_ORDER` | Read-only built-in failover order. Relay names: `brevo`, `resend`, `mailersend`, `smtp2go`, `postmark`. |
+| `nixmail.outboundBridge.msRouting.enable` | boolean | `true` | Try `msRouting.relay` first for Microsoft-hosted recipients. |
+| `nixmail.outboundBridge.msRouting.relay` | relay name | `"postmark"` | Relay preferred for Microsoft-hosted recipients. |
+| `nixmail.outboundBridge.maxMessageSize` | positive integer | `26214400` | Largest message accepted by aiosmtpd's `data_size_limit`. |
+| `nixmail.outboundBridge.httpTimeout` | positive number | `30` | Per-request HTTPS timeout in seconds. |
+| `nixmail.outboundBridge.logLevel` | one of `DEBUG`, `INFO`, `WARNING`, `ERROR` | `"INFO"` | Python logging level. |
+| `nixmail.outboundBridge.nat64Resolvers` | list of strings | three public NAT64/DNS64 resolver addresses | Resolvers used to reach IPv4-only relay APIs over IPv6. |
+| `nixmail.outboundBridge.memoryHigh` | string | `"96M"` | systemd `MemoryHigh=` for the service. |
+| `nixmail.outboundBridge.memoryMax` | string | `"160M"` | systemd `MemoryMax=` for the service. |
+
+### `nixmail.inboundBridge`
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixmail.inboundBridge.enable` | boolean | `false` | Enable the inbound bridge. |
+| `nixmail.inboundBridge.listenHost` | string | `"127.0.0.1"` | Address the HTTP listener binds. |
+| `nixmail.inboundBridge.listenPort` | port | `2526` | HTTP listener port. |
+| `nixmail.inboundBridge.lmtpHost` | string | `"127.0.0.1"` | Address of the mail server's LMTP listener. |
+| `nixmail.inboundBridge.lmtpPort` | port | `24` | Port of the mail server's LMTP listener. |
+| `nixmail.inboundBridge.lhloName` | string | `config.networking.fqdnOrHostName` | Name announced in the LMTP `LHLO` greeting. |
+| `nixmail.inboundBridge.maxSizeBytes` | positive integer | `67108864` | Largest request body accepted before an HTTP 400. |
+| `nixmail.inboundBridge.lmtpTimeoutSeconds` | positive integer | `60` | LMTP socket timeout per delivery. |
+| `nixmail.inboundBridge.secretFile` | null or path | `null` | Environment file containing `INBOUND_BRIDGE_SECRET=<token>`. |
+| `nixmail.inboundBridge.allowUnauthenticated` | boolean | `false` | Permit startup with no secret and accept unauthenticated POSTs. |
+| `nixmail.inboundBridge.allowedClientAddresses` | list of strings | `[ ]` | Optional source-address restriction checked before the bearer secret. |
+| `nixmail.inboundBridge.logLevel` | string | `"INFO"` | Python logging level name. |
+| `nixmail.inboundBridge.dependsOnUnits` | list of strings | `[ ]` | Units this service is ordered after and requires. |
+
+### `nixmail.clients`
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixmail.clients.tools` | list of one of `s-nail`, `imapsync` | `[ ]` | Client tools selected for this host. |
+| `nixmail.clients.archPackages` | list of strings | computed | Official-repository pacman names. |
+| `nixmail.clients.aurPackages` | list of strings | computed | AUR names; empty with the current catalogue. |
+| `nixmail.clients.nixosPackages` | list of strings | computed | nixpkgs attribute names for the selected tools. |
+| `nixmail.clients.unavailableOnNixos` | list of strings | computed | Selected tools that nixpkgs does not package. |
+
+## Usage
+
+Add the flake as an input and import the modules you need. The module output
+names are quoted where they contain a hyphen.
 
 ```nix
 {
-  inputs.nixmail.url = "github:<owner>/<repo>"; # no public remote yet
+  inputs.nixmail.url = "git+https://example.org/nixmail.git";
 
-  # host configuration.nix:
-  imports = [
-    inputs.nixmail.nixosModules.stalwart
-    inputs.nixmail.nixosModules.bulwark
-    inputs.nixmail.nixosModules."outbound-bridge"
-    inputs.nixmail.nixosModules."inbound-bridge"
-  ];
+  outputs = { self, nixpkgs, nixmail, ... }: {
+    nixosConfigurations.host-a = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      modules = [
+        nixmail.nixosModules.stalwart
+        nixmail.nixosModules.bulwark
+        nixmail.nixosModules."outbound-bridge"
+        nixmail.nixosModules."inbound-bridge"
+        nixmail.nixosModules.clients
+        ./configuration.nix
+      ];
+    };
+  };
+}
+```
 
-  # Bring your own LDAP directory -- this repo does not ship one (see
-  # "Scope" above). `ldap.*` below just needs a directory that already
-  # exists and answers on this URL/baseDn with a bind account it can use.
+A minimal `configuration.nix` for the same host:
+
+```nix
+{ ... }:
+{
   nixmail.stalwart = {
     enable = true;
     domains."example.org" = { };
     defaultDomain = "example.org";
     publicHostname = "mail.example.org";
     httpPublicUrl = "https://mail.example.org";
-    tls.certificateFile = "/run/secrets/tls-cert";
-    tls.keyFile = "/run/secrets/tls-key";
+
     ldap = {
-      url = "ldap://127.0.0.1:3890";
       baseDn = "dc=example,dc=org";
-      bindDn = "uid=admin,ou=people,dc=example,dc=org";
       bindPasswordFile = "/run/secrets/ldap-bind";
     };
-    recoveryAdmin = {
-      enable = true;
-      passwordFile = "/run/secrets/recovery-admin";
+    recoveryAdmin.passwordFile = "/run/secrets/recovery-admin";
+
+    # Non-local mail goes to the outbound bridge below.
+    smarthost = {
+      host = "192.0.2.10";
+      port = 2525;
     };
-  };
-
-  nixmail.outboundBridge = {
-    enable = true;
-    keysEnvFile = "/run/secrets/relay-keys";   # BREVO_API_KEY=... etc.
-  };
-
-  nixmail.inboundBridge = {
-    enable = true;
-    secretFile = "/run/secrets/inbound-shared-secret";
   };
 
   nixmail.bulwark = {
@@ -168,68 +358,71 @@ account identifier; every example in this README uses `example.org` /
     stateDir = "/var/lib/bulwark";
     environmentFile = "/run/secrets/bulwark-env";
   };
+
+  nixmail.outboundBridge = {
+    enable = true;
+    bindHost = "192.0.2.10";
+    keysEnvFile = "/run/secrets/relay-keys";
+  };
+
+  nixmail.inboundBridge = {
+    enable = true;
+    lmtpPort = 2424;            # matches nixmail.stalwart.listeners.lmtp
+    secretFile = "/run/secrets/inbound-secret";
+  };
+
+  nixmail.clients.tools = [ "imapsync" ];
 }
 ```
 
-This is the shape a configuration takes, and the `modules-evaluate` check
-verifies a placeholder version of exactly this shape — see
-[examples/host](examples/host). A configuration of this shape (with real,
-non-placeholder values) is what boots the live production deployment
-mentioned above, which remains the stronger evidence; this repo
-itself still has no automated `nixosTest` exercising real service
-startup.
+Public listeners, ACME, the queue monitor and the Bulwark OIDC surface are
+off unless enabled explicitly. The offline web UI and spam-filter resources
+default to build-time fetched assets; set their paths to `null` to fetch
+them at runtime instead. See the option tables above.
 
-## Why this isn't a trivial extraction
+## Integration with sibling repositories
 
-A dedicated research pass against a live production reference deployment
-surfaced several things that make a clean public/private split harder
-than a straight copy:
+Flake inputs other than nixpkgs:
 
-1. **Two real config models coexist per service, and only one has a Nix
-   representation.** Stalwart's declarative apply-plan is genuinely
-   bootstrap-only — it never re-applies to an already-configured
-   database. A real deployment's live domain list, catch-alls, DKIM
-   keys, and MTA routing end up partly Nix-declared (at first boot) and
-   partly runtime API state configured out-of-band with zero Nix
-   representation. (Identity — the LDAP directory itself, any OIDC/SSO
-   provider in front of it — is deliberately out of scope for this repo;
-   see "Scope" above. A directory-sync-driven SSO provider's wiring is
-   *entirely* runtime state in its own database, which is part of why
-   identity was drawn as its own project boundary instead of one more
-   module here.) Any module here has to be honest about which parts it
-   actually manages declaratively and which remain a documented manual
-   step, rather than pretend a create-only bootstrap is a live
-   reconciler.
-2. **The domain/mailbox topology is real, private data, not mechanism** —
-   it belongs in whatever repo *consumes* this one (a private
-   `manifest`-shaped file supplying real domains, catch-alls, and base
-   DN), mirroring the nixnet/nixram/nixvps split. `stalwart.nix`'s
-   `domains` option is a genuine `attrsOf` submodule for exactly this
-   reason — every configured domain's settings reach the rendered plan
-   (checked directly in this repo's own eval test), rather than a
-   hardcoded single-domain assumption a consumer would have to work
-   around.
-3. **Two Cloudflare Workers are part of a full reference deployment's
-   mechanism** (inbound routing, JMAP CORS) and would need the same
-   public/private treatment as the NixOS modules if they're ever added
-   here — not started (see "What's not shipped yet").
-4. **Secrets delivery varies by deployment** (cloud instance metadata,
-   sops, anything else) — every module stays delivery-mechanism-agnostic
-   by accepting only `*File`/`*EnvFile` options, never assuming a
-   specific backend.
+| Input | Used for |
+|---|---|
+| `nixhost` (nixhost-corbet-ch) | `lib.probeFact` and `lib.collectProbes`, passed closed over to the Stalwart module so it can read `nixiam.posix.identities`/`.allGroups` defensively. |
+| `cmlr` | The two bridge programs re-exported as packages and deployed by the bridge modules. |
+| `cmlp`, `cmlu`, `cmlq`, `cmlw`, `cmlf`, `cmlk`, `cmlm` | Mail plan, user, queue, web, filter, keys and metrics tools, re-exported as packages. |
+| `nixpkgs-stalwart-cli` | A separate nixpkgs revision used only for `packages.<system>.stalwart-cli`. |
 
-## Repository layout
+The Stalwart module has no flake input on nixiam. It reads
+`config.nixiam.posix.identities` and `config.nixiam.posix.allGroups` only if
+a consumer's configuration composes them, and reports the composed-but-broken
+case through `probeFact` warnings. The outbound bridge likewise has no flake
+input on nixhost; `bindInterface` reads `config.nixhost.resources.net` only
+when that option is set.
 
-```
-nixmail/
-  flake.nix                    # nixosModules.{stalwart,bulwark,
-                                #   outbound-bridge,inbound-bridge}
-  modules/
-    stalwart.nix
-    bulwark.nix
-    outbound-bridge.nix (+ cmlr: outbound-bridge/bridge.py)
-    inbound-bridge.nix (+ cmlr: inbound-bridge/bridge.py)
-```
+No sibling `nix*` repository lists this repository as a flake input. The
+modules in this repository do not import each other and none requires
+another to evaluate.
+
+## Checks and tests
+
+Each check is defined per system for `x86_64-linux` and `aarch64-linux`.
+
+| Check | What it verifies |
+|---|---|
+| `checks.<system>.mail-plan-tools` | The derivation paths of `cmlp`, `cmlu`, `cmlq`, `cmlw`, `cmlf`, `cmlk`, `cmlm`, `outbound-bridge`, `inbound-bridge` and `stalwart-cli` evaluate. The paths are written to a text file with string context discarded, so nothing is built. |
+| `checks.<system>.modules-evaluate` | All five `nixosModules` entries plus `examples/host/configuration.nix` compose into one `lib.nixosSystem`; the top-level derivation path is written with string context discarded, so the system is evaluated but not built. This is what catches option collisions in the shared `nixmail.*` namespace. |
+| `checks.<system>.bulwark-memory-cap` | Two configurations, one with `slice = "bulwark.slice"` and one with `slice = "bulwark"`, render the same slice: `MemoryMax=256M` on the slice unit, `Slice=bulwark.slice` on the container unit, and `--memory=256M` in the podman command. It also asserts that `256m`, `256MB`, `256MiB`, `0` and `0M` are rejected at evaluation, and that `256M`, `1G` and a plain byte count are accepted. |
+| `checks.<system>.clients-catalogue` | Evaluating `modules/clients.nix` with no tools yields empty lists; selecting `s-nail` and `imapsync` yields the correct Arch, AUR and nixpkgs lists, and `s-nail` appears in `unavailableOnNixos`. |
+
+Run the checks with `nix flake check` for the current system, or
+`nix flake check --all-systems` for both. No check boots a service; there is
+no `nixosTest` in this repository. The bridges' own unit tests are not part
+of this flake — they live with the bridge programs in the `cmlr` repository.
+
+CI uses the shared ccid runner: `.ci/ccid.toml` declares the `native`,
+`eval`, `list` and `all-systems` check selections; `.ci/run-cached.sh` runs
+the selected checks with result caching. The `verify` job runs `native` and
+`list` on pushes and pull requests; the `heavy` job runs `all-systems` and is
+manual-only.
 
 ## License
 
