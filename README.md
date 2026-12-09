@@ -424,6 +424,14 @@ the selected checks with result caching. The `verify` job runs `native` and
 `list` on pushes and pull requests; the `heavy` job runs `all-systems` and is
 manual-only.
 
+## Design direction
+
+Design decisions for the system this repository is part of. Items under "Planned" are not built yet.
+
+Planned:
+
+- nixmail can run Stalwart on an encrypted S3 store.
+
 ## License
 
 MIT.
