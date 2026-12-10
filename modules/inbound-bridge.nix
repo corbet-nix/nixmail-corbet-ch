@@ -100,7 +100,7 @@ in
         look worse: it applies a constant 2.0 handicap to all of it, and
         silently converts the threshold into an effective 3.0.
 
-        Measured on the reference deployment (2026-08-14): a greeting of
+        Measured on a production deployment: a greeting of
         `inbound-bridge` put roughly three quarters of all inbound mail
         over the threshold, including CI notifications, invoices and a
         provider security alert. A tag that fires on 100% of messages

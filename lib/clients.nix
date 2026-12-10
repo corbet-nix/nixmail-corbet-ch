@@ -26,7 +26,7 @@
 # `nixmail.clients.unavailableOnNixos` in ../modules/clients.nix), not a placeholder to fill in
 # later.
 #
-# Both entries below were verified on both platforms on 2026-08-08, three sources per Arch name
+# Both entries below were verified on both platforms, three sources per Arch name
 # (`pacman -Si` on a live host, which reports the repository a name resolves in but cannot by
 # itself distinguish a derivative's own repository from its rebuild of an upstream Arch one;
 # archlinux.org's package-search API, which is upstream Arch and knows nothing about a
@@ -40,7 +40,7 @@
 
     # NOT IN NIXPKGS AT ALL, and this null is the verified answer rather than a gap someone
     # forgot to close. Searched for the project name, the historical name and the command name;
-    # nixpkgs has no attribute for any of them (2026-08-08). The consequence is concrete and a
+    # nixpkgs has no attribute for any of them. The consequence is concrete and a
     # consumer should see it rather than discover it: a NixOS host cannot select this tool, and
     # ../modules/clients.nix reports it through `unavailableOnNixos` instead of silently
     # resolving to nothing.
@@ -64,7 +64,7 @@
       THE CONSTRAINT WORTH KNOWING BEFORE BUILDING ON IT. Upstream announced the removal of the
       inherited POP3 and IMAP subsystems for the v15 line, then RETAINED them after users
       objected, with a rewrite described as likely rather than a removal as scheduled (upstream's
-      own manual and project pages, checked 2026-08-08 — it carries no deprecation notice and
+      own manual and project pages — it carries no deprecation notice and
       still documents a full IMAP CLIENT section). So the accurate statement is neither "it is
       going away" nor "it is settled": this is a legacy subsystem its maintainer has twice
       considered replacing, kept alive by demand. Something built on it should expect the
