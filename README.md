@@ -39,8 +39,8 @@ hyphens keep their quoted attribute names.
 | `nixosModules."inbound-bridge"` | Inbound bridge module |
 | `nixosModules.clients` | Client tool selection options (publishes package intent, installs nothing) |
 | `systemManagerModules.clients` | The same `modules/clients.nix` file for system-manager |
-| `packages.<system>.cmlp` | Mail plan diff/apply tool |
-| `packages.<system>.cmlu` | Mail user/plan render tool |
+| `packages.x86_64-linux.cmlp` | Mail plan diff/apply tool: the released static executable and its scripts, fetched by version and checksum |
+| `packages.x86_64-linux.cmlu` | Mail user/plan render tool: the released static executable and its appliers, fetched by version and checksum |
 | `packages.<system>.cmlq` | Mail queue tool |
 | `packages.<system>.cmlw` | Mail web settings-sync tool |
 | `packages.<system>.cmlf` | Mail filter (Sieve) tool |
@@ -388,7 +388,7 @@ Flake inputs other than nixpkgs:
 |---|---|
 | `nixhost` (nixhost-corbet-ch) | `lib.probeFact` and `lib.collectProbes`, passed closed over to the Stalwart module so it can read `nixiam.posix.identities`/`.allGroups` defensively. |
 | `cmlr` | The two bridge programs re-exported as packages and deployed by the bridge modules. |
-| `cmlp`, `cmlu`, `cmlq`, `cmlw`, `cmlf`, `cmlk`, `cmlm` | Mail plan, user, queue, web, filter, keys and metrics tools, re-exported as packages. |
+| `cmlq`, `cmlw`, `cmlf`, `cmlk`, `cmlm` | Mail queue, web, filter, keys and metrics tools, re-exported as packages. (`cmlp` and `cmlu` are not inputs: their released files are named in `releases.nix`.) |
 | `nixpkgs-stalwart-cli` | A separate nixpkgs revision used only for `packages.<system>.stalwart-cli`. |
 
 The Stalwart module has no flake input on nixiam. It reads
@@ -408,7 +408,7 @@ Each check is defined per system for `x86_64-linux` and `aarch64-linux`.
 
 | Check | What it verifies |
 |---|---|
-| `checks.<system>.mail-plan-tools` | The derivation paths of `cmlp`, `cmlu`, `cmlq`, `cmlw`, `cmlf`, `cmlk`, `cmlm`, `outbound-bridge`, `inbound-bridge` and `stalwart-cli` evaluate. The paths are written to a text file with string context discarded, so nothing is built. |
+| `checks.<system>.mail-plan-tools` | The derivation paths of `cmlp` and `cmlu` (x86_64-linux only), `cmlq`, `cmlw`, `cmlf`, `cmlk`, `cmlm`, `outbound-bridge`, `inbound-bridge` and `stalwart-cli` evaluate. The paths are written to a text file with string context discarded, so nothing is built. |
 | `checks.<system>.modules-evaluate` | All five `nixosModules` entries plus `examples/host/configuration.nix` compose into one `lib.nixosSystem`; the top-level derivation path is written with string context discarded, so the system is evaluated but not built. This is what catches option collisions in the shared `nixmail.*` namespace. |
 | `checks.<system>.bulwark-memory-cap` | Two configurations, one with `slice = "bulwark.slice"` and one with `slice = "bulwark"`, render the same slice: `MemoryMax=256M` on the slice unit, `Slice=bulwark.slice` on the container unit, and `--memory=256M` in the podman command. It also asserts that `256m`, `256MB`, `256MiB`, `0` and `0M` are rejected at evaluation, and that `256M`, `1G` and a plain byte count are accepted. |
 | `checks.<system>.clients-catalogue` | Evaluating `modules/clients.nix` with no tools yields empty lists; selecting `s-nail` and `imapsync` yields the correct Arch, AUR and nixpkgs lists, and `s-nail` appears in `unavailableOnNixos`. |

@@ -26,20 +26,6 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    # The mail plan tool (normalize, diff, render around the upstream stalwart-cli). This repository is its deployer: it
-    # exposes the package (`packages.<system>.cmlp`) that the deploying side puts into an image or onto a host.
-    cmlp = {
-      url = "git+https://forge.corbet.ch/corbet-mail/cmlp.git";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-
-    # The mail user tool (people and groups declared in LLDAP -> the account part of the plan, the per-address signatures and sender names). This repository
-    # is its deployer too: `packages.<system>.cmlu`, next to cmlp, so one pin moves the tools of the pipeline together.
-    cmlu = {
-      url = "git+https://forge.corbet.ch/corbet-mail/cmlu.git";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-
     # The mail queue family (today the spool watchdog, the second line for the inbound spooler): `packages.<system>.cmlq`.
     cmlq = {
       url = "git+https://forge.corbet.ch/corbet-mail/cmlq.git";
@@ -76,7 +62,7 @@
     nixpkgs-stalwart-cli.url = "github:NixOS/nixpkgs/1a2907d8ca13949c1bfc8e29ac415487c7e5cd78";
   };
 
-  outputs = { self, nixpkgs, nixhost, cmlr, cmlp, cmlu, cmlq, cmlw, cmlf, cmlk, cmlm, nixpkgs-stalwart-cli }:
+  outputs = { self, nixpkgs, nixhost, cmlr, cmlq, cmlw, cmlf, cmlk, cmlm, nixpkgs-stalwart-cli }:
     let
       lib = nixpkgs.lib;
       supportedSystems = [ "x86_64-linux" "aarch64-linux" ];
@@ -113,9 +99,9 @@
 
       # The programs of the mail plan pipeline (cmlu renders the people into the plan and the signatures, cmlp diffs and applies the plan), as packages (a deploying side builds an image or a unit from them):
       # `stalwart-cli snapshot ... | cmlp diff ...` (`bin/cmlp-drift` of the cmlp package wraps that pair as the read-only drift report) and `cmlp render ... | stalwart-cli apply --stdin`.
-      packages = forAllSystems (system: {
-        cmlp = cmlp.packages.${system}.cmlp;
-        cmlu = cmlu.packages.${system}.cmlu;
+      #
+      # `cmlp` and `cmlu` are the released files of their repositories (pkgs/plan-tools.nix, versions and hashes in releases.nix), which exist for x86_64-linux only.
+      packages = forAllSystems (system: lib.optionalAttrs (system == "x86_64-linux") (import ./pkgs/plan-tools.nix { pkgs = import nixpkgs { inherit system; }; }) // {
         cmlq = cmlq.packages.${system}.cmlq;
         cmlw = cmlw.packages.${system}.cmlw;
         cmlf = cmlf.packages.${system}.cmlf;
@@ -140,9 +126,9 @@
           # a package that no longer exists fails here without building either program.
           mail-plan-tools = pkgs.writeText "nixmail-plan-tools-drvpaths"
             (builtins.unsafeDiscardStringContext
-              "${self.packages.${system}.cmlp.drvPath}
+              (lib.optionalString (system == "x86_64-linux") "${self.packages.${system}.cmlp.drvPath}
 ${self.packages.${system}.cmlu.drvPath}
-${self.packages.${system}.cmlq.drvPath}
+" + "${self.packages.${system}.cmlq.drvPath}
 ${self.packages.${system}.cmlw.drvPath}
 ${self.packages.${system}.cmlf.drvPath}
 ${self.packages.${system}.cmlk.drvPath}
@@ -150,7 +136,7 @@ ${self.packages.${system}.cmlm.drvPath}
 ${self.packages.${system}.outbound-bridge.drvPath}
 ${self.packages.${system}.inbound-bridge.drvPath}
 ${self.packages.${system}.stalwart-cli.drvPath}
-");
+"));
 
           # All four modules composed into one system. They share the `nixmail.*`
           # namespace, so this is what catches a collision between two of them —
