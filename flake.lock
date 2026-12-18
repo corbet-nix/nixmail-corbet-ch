@@ -60,26 +60,6 @@
         "url": "https://forge.corbet.ch/corbet-mail/cmlm.git"
       }
     },
-    "cmlq": {
-      "inputs": {
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1796236967,
-        "narHash": "sha256-dalK1wSGYlIv4uJEoPKTtXEluvQcdB0t+xwopceKOpY=",
-        "ref": "refs/heads/main",
-        "rev": "8f313fca1151037fb37262578b26c2c7371344b0",
-        "revCount": 2,
-        "type": "git",
-        "url": "https://forge.corbet.ch/corbet-mail/cmlq.git"
-      },
-      "original": {
-        "type": "git",
-        "url": "https://forge.corbet.ch/corbet-mail/cmlq.git"
-      }
-    },
     "cmlr": {
       "inputs": {
         "nixpkgs": [
@@ -271,7 +251,6 @@
         "cmlf": "cmlf",
         "cmlk": "cmlk",
         "cmlm": "cmlm",
-        "cmlq": "cmlq",
         "cmlr": "cmlr",
         "cmlw": "cmlw",
         "nixhost": "nixhost",

@@ -26,12 +26,6 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    # The mail queue family (today the spool watchdog, the second line for the inbound spooler): `packages.<system>.cmlq`.
-    cmlq = {
-      url = "git+https://forge.corbet.ch/corbet-mail/cmlq.git";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-
     # The mail web family (today the Bulwark settings sync): `packages.<system>.cmlw`.
     cmlw = {
       url = "git+https://forge.corbet.ch/corbet-mail/cmlw.git";
@@ -62,7 +56,7 @@
     nixpkgs-stalwart-cli.url = "github:NixOS/nixpkgs/f1de6680b58ec739729195e0c0e734a9d597b56c";
   };
 
-  outputs = { self, nixpkgs, nixhost, cmlr, cmlq, cmlw, cmlf, cmlk, cmlm, nixpkgs-stalwart-cli }:
+  outputs = { self, nixpkgs, nixhost, cmlr, cmlw, cmlf, cmlk, cmlm, nixpkgs-stalwart-cli }:
     let
       lib = nixpkgs.lib;
       supportedSystems = [ "x86_64-linux" "aarch64-linux" ];
@@ -100,9 +94,11 @@
       # The programs of the mail plan pipeline (cmlu renders the people into the plan and the signatures, cmlp diffs and applies the plan), as packages (a deploying side builds an image or a unit from them):
       # `stalwart-cli snapshot ... | cmlp diff ...` (`bin/cmlp-drift` of the cmlp package wraps that pair as the read-only drift report) and `cmlp render ... | stalwart-cli apply --stdin`.
       #
-      # `cmlp` and `cmlu` are the released files of their repositories (pkgs/plan-tools.nix, versions and hashes in releases.nix), which exist for x86_64-linux only.
-      packages = forAllSystems (system: lib.optionalAttrs (system == "x86_64-linux") (import ./pkgs/plan-tools.nix { pkgs = import nixpkgs { inherit system; }; }) // {
-        cmlq = cmlq.packages.${system}.cmlq;
+      # `cmlp` and `cmlu` are the released files of their repositories (pkgs/plan-tools.nix, versions and hashes in releases.nix), and so is `cmlq`, the spool watchdog
+      # (pkgs/cmlq.nix): they exist for x86_64-linux only.
+      packages = forAllSystems (system: lib.optionalAttrs (system == "x86_64-linux") ((import ./pkgs/plan-tools.nix { pkgs = import nixpkgs { inherit system; }; }) // {
+        cmlq = import ./pkgs/cmlq.nix { pkgs = import nixpkgs { inherit system; }; };
+      }) // {
         cmlw = cmlw.packages.${system}.cmlw;
         cmlf = cmlf.packages.${system}.cmlf;
         cmlk = cmlk.packages.${system}.cmlk;
@@ -128,8 +124,8 @@
             (builtins.unsafeDiscardStringContext
               (lib.optionalString (system == "x86_64-linux") "${self.packages.${system}.cmlp.drvPath}
 ${self.packages.${system}.cmlu.drvPath}
-" + "${self.packages.${system}.cmlq.drvPath}
-${self.packages.${system}.cmlw.drvPath}
+${self.packages.${system}.cmlq.drvPath}
+" + "${self.packages.${system}.cmlw.drvPath}
 ${self.packages.${system}.cmlf.drvPath}
 ${self.packages.${system}.cmlk.drvPath}
 ${self.packages.${system}.cmlm.drvPath}
