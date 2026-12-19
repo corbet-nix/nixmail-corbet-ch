@@ -7,11 +7,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796246091,
-        "narHash": "sha256-1aNnRdWGNLY+i4TQsqFCMbvBHGYBuTP4YUF0uHlPBjY=",
+        "lastModified": 1797650552,
+        "narHash": "sha256-obqX7Bkeuv9K6uDrJA+6neQ6ggquX+5TA/xlInDJ3h8=",
         "ref": "refs/heads/main",
-        "rev": "c525ea0336021aa2677b7bd348ee7918d000c656",
-        "revCount": 1,
+        "rev": "455dc203d467eeb3fc40c308b1b4578755d9fd92",
+        "revCount": 4,
         "type": "git",
         "url": "https://forge.corbet.ch/corbet-mail/cmlf.git"
       },
