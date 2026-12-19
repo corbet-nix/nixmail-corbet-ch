@@ -2,10 +2,10 @@
 # static executable, `tools` the archive of the scripts that ship beside it (cmlq has the one executable only, its hash is a single string). A new release is a change of this file and nothing else; nothing here is compiled.
 {
   cmlp = {
-    version = "0.1.0";
+    version = "0.2.0";
     hash = {
-      bin = "sha256-hil8qNoz3MhSiGlRZYfuwPKwyCekvT5StMFM0LI9uDc=";
-      tools = "sha256-ufTuoXUF+ICw3tsFOCsQzRnAdJCfWeqMiCAG3sgJZYk=";
+      bin = "sha256-YdNnq+yyyEXQXwBC8cAAEKXSCe+YMcVqJ9lr4Z2oZyU=";
+      tools = "sha256-mphA/6OUgKM0gwd+nSgRf/qvUQLQiJ4hszCW2yDk1lk=";
     };
   };
   cmlu = {
@@ -15,9 +15,9 @@
       tools = "sha256-Dg9fvP/Lkf1OPj9ukZQpoe7H3slBHtCwiv1rK7QklkI=";
     };
   };
-  # The spool watchdog (cmlq): TODO: the version and the hash of the release's SHA256SUMS line, as SRI, once the release v0.2.0 exists.
+  # The spool watchdog (cmlq): the version and the hash of the release's SHA256SUMS line, as SRI.
   cmlq = {
     version = "0.2.0";
-    hash = "TODO";
+    hash = "sha256-dkuoCLmZ8nG49FD2+h2goORhsfs2BPdXSuOgnbyanVI=";
   };
 }
