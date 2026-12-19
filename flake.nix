@@ -91,10 +91,10 @@
       nixosModules.clients = ./modules/clients.nix;
       systemManagerModules.clients = ./modules/clients.nix;
 
-      # The programs of the mail plan pipeline (cmlu renders the people into the plan and the signatures, cmlp diffs and applies the plan), as packages (a deploying side builds an image or a unit from them):
+      # The programs of the mail plan pipeline (cmlu renders the people into the plan and the signatures, cmlp diffs and applies the plan, calp does the same for the calendar settings), as packages (a deploying side builds an image or a unit from them):
       # `stalwart-cli snapshot ... | cmlp diff ...` (`bin/cmlp-drift` of the cmlp package wraps that pair as the read-only drift report) and `cmlp render ... | stalwart-cli apply --stdin`.
       #
-      # `cmlp` and `cmlu` are the released files of their repositories (pkgs/plan-tools.nix, versions and hashes in releases.nix), and so is `cmlq`, the spool watchdog
+      # `cmlp`, `cmlu` and `calp` are the released files of their repositories (pkgs/plan-tools.nix, versions and hashes in releases.nix), and so is `cmlq`, the spool watchdog
       # (pkgs/cmlq.nix): they exist for x86_64-linux only.
       packages = forAllSystems (system: lib.optionalAttrs (system == "x86_64-linux") ((import ./pkgs/plan-tools.nix { pkgs = import nixpkgs { inherit system; }; }) // {
         cmlq = import ./pkgs/cmlq.nix { pkgs = import nixpkgs { inherit system; }; };
@@ -124,6 +124,7 @@
             (builtins.unsafeDiscardStringContext
               (lib.optionalString (system == "x86_64-linux") "${self.packages.${system}.cmlp.drvPath}
 ${self.packages.${system}.cmlu.drvPath}
+${self.packages.${system}.calp.drvPath}
 ${self.packages.${system}.cmlq.drvPath}
 " + "${self.packages.${system}.cmlw.drvPath}
 ${self.packages.${system}.cmlf.drvPath}

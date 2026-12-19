@@ -1,11 +1,21 @@
 # The released files of the mail tools: the version, and the SHA-256 of each file as the release's SHA256SUMS lists it (written as an SRI hash). `bin` is the
 # static executable, `tools` the archive of the scripts that ship beside it (cmlq has the one executable only, its hash is a single string). A new release is a change of this file and nothing else; nothing here is compiled.
 {
+  # 0.3.0 leaves part of a map-valued property to another plan (omit_prefix, render -c): the calendar permissions of roles and the caldav/carddav/webdav
+  # services go to calp.
   cmlp = {
+    version = "0.3.0";
+    hash = {
+      bin = "sha256-eeik6nElqHTqJghGXMhU1NGm3kSHuLFFMlqqo7UplT4=";
+      tools = "sha256-B+gkL6S2dk5vYpLw6DxegLaRVjowuNheEw0XrBxXKSY=";
+    };
+  };
+  # The calendar plan tool (corbet-cal/calp), with the same two files as cmlp: the static executable and the archive of its job scripts (calp-drift, calp-apply).
+  calp = {
     version = "0.2.0";
     hash = {
-      bin = "sha256-YdNnq+yyyEXQXwBC8cAAEKXSCe+YMcVqJ9lr4Z2oZyU=";
-      tools = "sha256-mphA/6OUgKM0gwd+nSgRf/qvUQLQiJ4hszCW2yDk1lk=";
+      bin = "sha256-aJUYj1pdPVfKbm0bxcCZmioNoBHYdTMVmRkFYJpaCFg=";
+      tools = "sha256-nNG+3ZVCtR4wrJbDpa14/P5qmwuW0NWLYngcvIYjMAY=";
     };
   };
   cmlu = {
