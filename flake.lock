@@ -7,11 +7,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797650552,
-        "narHash": "sha256-obqX7Bkeuv9K6uDrJA+6neQ6ggquX+5TA/xlInDJ3h8=",
+        "lastModified": 1797736923,
+        "narHash": "sha256-62PUoU67Ql6i5vZ7M+9JWfG5FELnzAcl3MrrP+Z0bos=",
         "ref": "refs/heads/main",
-        "rev": "455dc203d467eeb3fc40c308b1b4578755d9fd92",
-        "revCount": 4,
+        "rev": "84fd8a706aa288747e79467308f0f03c0fa44dba",
+        "revCount": 6,
         "type": "git",
         "url": "https://forge.corbet.ch/corbet-mail/cmlf.git"
       },
@@ -27,11 +27,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797440458,
-        "narHash": "sha256-30Z8XfU9OZ3vrQ13gx4aoUlkhc+J8PDojJ/CIkJQung=",
+        "lastModified": 1797736408,
+        "narHash": "sha256-+oTuZ9jRRKsSxM9JqcNV/5SHOwsAyh8OIb9TkGU5A0g=",
         "ref": "refs/heads/main",
-        "rev": "1d7966afeb3968826a081262c5217b3365fededc",
-        "revCount": 2,
+        "rev": "ddfa7fdcaba0507b89949ba9a4aa6c65f4e5cbc4",
+        "revCount": 4,
         "type": "git",
         "url": "https://forge.corbet.ch/corbet-mail/cmlk.git"
       },
@@ -87,11 +87,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797623495,
-        "narHash": "sha256-UItXcPTlGUvWjCeaKHVIpd0lND9Lt2sLS8CezspgWwc=",
+        "lastModified": 1797736927,
+        "narHash": "sha256-4GtGQEDMDs/D8F471EO9TDuTWYACdsDUdrai1iVPLnw=",
         "ref": "refs/heads/main",
-        "rev": "5c121894bf0db4b26a5017cec028b5f6990a9174",
-        "revCount": 4,
+        "rev": "c623075bf5df6e06cb0c55cf0ac5dc19e352f8cf",
+        "revCount": 6,
         "type": "git",
         "url": "https://forge.corbet.ch/corbet-mail/cmlw.git"
       },
