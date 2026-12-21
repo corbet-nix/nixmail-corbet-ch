@@ -96,9 +96,15 @@
       #
       # `cmlp`, `cmlu` and `calp` are the released files of their repositories (pkgs/plan-tools.nix, versions and hashes in releases.nix), and so is `cmlq`, the spool watchdog
       # (pkgs/cmlq.nix): they exist for x86_64-linux only.
-      packages = forAllSystems (system: lib.optionalAttrs (system == "x86_64-linux") ((import ./pkgs/plan-tools.nix { pkgs = import nixpkgs { inherit system; }; }) // {
-        cmlq = import ./pkgs/cmlq.nix { pkgs = import nixpkgs { inherit system; }; };
-      }) // {
+      # Parameterized OCI image builders (lib/images.nix): a consumer passes
+      # its own `pkgs` and image `name` and gets the same derivation that is
+      # checked below, with a content-hashed tag unless `tag` is given.
+      lib = import ./lib/images.nix { inherit self; };
+
+      packages = forAllSystems (system: lib.optionalAttrs (system == "x86_64-linux")
+        ((import ./pkgs/plan-tools.nix { pkgs = import nixpkgs { inherit system; }; }) // {
+          cmlq = import ./pkgs/cmlq.nix { pkgs = import nixpkgs { inherit system; }; };
+        }) // {
         cmlw = cmlw.packages.${system}.cmlw;
         cmlf = cmlf.packages.${system}.cmlf;
         cmlk = cmlk.packages.${system}.cmlk;
@@ -118,6 +124,58 @@
           pkgs = import nixpkgs { inherit system; };
         in
         {
+          # The image builders evaluate on both systems. On aarch64-linux
+          # cmlp/calp/cmlu/cmlq are not published yet, so the check passes a
+          # stub tool and a reduced bridge tool list there; everywhere the
+          # default name, a custom name, and an explicit tag are all asserted.
+          # String context is discarded so the four derivations evaluate
+          # without building any container tarball.
+          mail-images =
+            let
+              stub = pkgs.writeText "stub-tool" "";
+              onX86 = system == "x86_64-linux";
+
+              defaultPlan =
+                if onX86 then self.lib.mailPlanImage { inherit pkgs; }
+                else self.lib.mailPlanImage { inherit pkgs; cmlp = stub; calp = null; };
+              customPlan =
+                if onX86 then self.lib.mailPlanImage { inherit pkgs; name = "example/mail-plan"; calp = null; extraContents = [ pkgs.jq ]; }
+                else self.lib.mailPlanImage { inherit pkgs; name = "example/mail-plan"; cmlp = stub; calp = null; extraContents = [ pkgs.jq ]; };
+              defaultBridge =
+                if onX86 then self.lib.mailBridgeImage { inherit pkgs; }
+                else self.lib.mailBridgeImage { inherit pkgs; tools = with self.packages.${system}; [ outbound-bridge inbound-bridge cmlw cmlf cmlk cmlm ]; };
+              customBridge =
+                self.lib.mailBridgeImage (
+                  { inherit pkgs; name = "example/mail-bridge"; tag = "test"; }
+                  // lib.optionalAttrs (!onX86) { tools = with self.packages.${system}; [ outbound-bridge inbound-bridge cmlw cmlf cmlk cmlm ]; }
+                );
+
+              ok =
+                defaultPlan.imageName == "mail-plan"
+                && customPlan.imageName == "example/mail-plan"
+                && defaultBridge.imageName == "mail-bridge"
+                && customBridge.imageName == "example/mail-bridge"
+                && customBridge.imageTag == "test";
+            in
+            if ok
+            then
+              pkgs.writeText "nixmail-images-drvpaths"
+                (builtins.unsafeDiscardStringContext
+                  (lib.concatStringsSep "\n" [
+                    defaultPlan.drvPath
+                    customPlan.drvPath
+                    defaultBridge.drvPath
+                    customBridge.drvPath
+                  ] + "\n"))
+            else
+              throw ''
+                nixmail image builders FAILED:
+                  defaultPlan.imageName  -> ${builtins.toJSON defaultPlan.imageName}
+                  customPlan.imageName   -> ${builtins.toJSON customPlan.imageName}
+                  defaultBridge.imageName -> ${builtins.toJSON defaultBridge.imageName}
+                  customBridge.imageName/tag -> ${builtins.toJSON customBridge.imageName}/${builtins.toJSON customBridge.imageTag}
+              '';
+
           # The plan tools evaluate (the derivation paths only, string context discarded as below): a broken input or
           # a package that no longer exists fails here without building either program.
           mail-plan-tools = pkgs.writeText "nixmail-plan-tools-drvpaths"
@@ -225,17 +283,18 @@ ${self.packages.${system}.stalwart-cli.drvPath}
             in
             if ok
             then pkgs.runCommand "nixmail-bulwark-memory-cap" { } "touch $out"
-            else throw ''
-              nixmail bulwark memory cap FAILED:
-                units (slice = "bulwark.slice") -> ${builtins.toJSON (builtins.filter (lib.hasInfix "bulwark") (builtins.attrNames suffixed.systemd.units))}
-                bulwark.slice  -> ${builtins.toJSON (unit suffixed "bulwark.slice")}
-                Slice=/--memory -> ${builtins.toJSON (unit suffixed "podman-bulwark.service")}
-                                   ${builtins.toJSON suffixed.systemd.services."podman-bulwark".script}
-                bare spelling renders the same -> ${builtins.toJSON (capped bare)}
-                rejects 256m/256MB/256MiB -> ${builtins.toJSON [ (rejected "256m") (rejected "256MB") (rejected "256MiB") ]}
-                rejects 0/0M              -> ${builtins.toJSON [ (rejected "0") (rejected "0M") ]}
-                accepts 256M/1G/bytes     -> ${builtins.toJSON [ (rejected "256M") (rejected "1G") (rejected "268435456") ]}
-            '';
+            else
+              throw ''
+                nixmail bulwark memory cap FAILED:
+                  units (slice = "bulwark.slice") -> ${builtins.toJSON (builtins.filter (lib.hasInfix "bulwark") (builtins.attrNames suffixed.systemd.units))}
+                  bulwark.slice  -> ${builtins.toJSON (unit suffixed "bulwark.slice")}
+                  Slice=/--memory -> ${builtins.toJSON (unit suffixed "podman-bulwark.service")}
+                                     ${builtins.toJSON suffixed.systemd.services."podman-bulwark".script}
+                  bare spelling renders the same -> ${builtins.toJSON (capped bare)}
+                  rejects 256m/256MB/256MiB -> ${builtins.toJSON [ (rejected "256m") (rejected "256MB") (rejected "256MiB") ]}
+                  rejects 0/0M              -> ${builtins.toJSON [ (rejected "0") (rejected "0M") ]}
+                  accepts 256M/1G/bytes     -> ${builtins.toJSON [ (rejected "256M") (rejected "1G") (rejected "268435456") ]}
+              '';
 
           # ---------------------------------------------------------------
           # The client catalogue. Three properties, and the third is the one
@@ -268,12 +327,13 @@ ${self.packages.${system}.stalwart-cli.drvPath}
             in
             if ok
             then pkgs.runCommand "nixmail-clients-catalogue" { } "touch $out"
-            else throw ''
-              nixmail client catalogue FAILED:
-                selected both -> arch=${builtins.toJSON both.archPackages} aur=${builtins.toJSON both.aurPackages}
-                                 nixos=${builtins.toJSON both.nixosPackages} unavailable=${builtins.toJSON both.unavailableOnNixos}
-                selected none -> arch=${builtins.toJSON none.archPackages} nixos=${builtins.toJSON none.nixosPackages}
-            '';
+            else
+              throw ''
+                nixmail client catalogue FAILED:
+                  selected both -> arch=${builtins.toJSON both.archPackages} aur=${builtins.toJSON both.aurPackages}
+                                   nixos=${builtins.toJSON both.nixosPackages} unavailable=${builtins.toJSON both.unavailableOnNixos}
+                  selected none -> arch=${builtins.toJSON none.archPackages} nixos=${builtins.toJSON none.nixosPackages}
+              '';
         });
 
       formatter = forAllSystems (system: (import nixpkgs { inherit system; }).nixpkgs-fmt);

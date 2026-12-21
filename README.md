@@ -16,8 +16,9 @@ NixOS modules: there is no shared core that has to be imported first.
 ## Repository layout
 
 ```text
-flake.nix                        # modules, packages, checks, formatter
+flake.nix                        # modules, packages, lib, checks, formatter
 lib/clients.nix                  # client tool catalogue (pacman/nixpkgs data)
+lib/images.nix                   # OCI image builders (mailPlanImage, mailBridgeImage)
 modules/stalwart.nix             # Stalwart mail server
 modules/bulwark.nix              # Bulwark webmail container
 modules/outbound-bridge.nix      # SMTP -> HTTPS-API relay
@@ -50,11 +51,38 @@ hyphens keep their quoted attribute names.
 | `packages.<system>.outbound-bridge` | Outbound bridge program from cmlr |
 | `packages.<system>.inbound-bridge` | Inbound bridge program from cmlr |
 | `packages.<system>.stalwart-cli` | Management CLI, pinned on a separate nixpkgs revision |
-| `checks.<system>.*` | Four evaluation checks, described below |
+| `lib.mailPlanImage` | Parameterized OCI image builder for the mail and calendar plan jobs |
+| `lib.mailBridgeImage` | Parameterized OCI image builder for the mail bridges, spool watchdog and applier jobs |
+| `checks.<system>.*` | Five evaluation checks, described below |
 | `formatter.<system>` | `nixpkgs-fmt` |
 
 `supportedSystems` is `x86_64-linux` and `aarch64-linux`. The flake exports
-no `nixosConfigurations`, no overlays and no `lib` output.
+no `nixosConfigurations` and no overlays.
+
+### Container images (`lib.mailPlanImage`, `lib.mailBridgeImage`)
+
+Both builders only assemble existing `packages` outputs and nixpkgs runtime
+packages via `pkgs.dockerTools.buildLayeredImage`; nothing is compiled here.
+When `tag` is left `null` (the default) the tag is derived from the image
+content hash, so a job that names the tag is pinned to exactly this build.
+Both images run under the unprivileged `65534:65534` UID/GID and carry a CA
+bundle (`SSL_CERT_FILE`).
+
+- `lib.mailPlanImage` — mail and calendar plan jobs (drift reports and plan
+  apply). Parameters: `pkgs` (required), `name` (default `"mail-plan"`),
+  `tag` (default `null`), `cmlp`, `calp` (optional; omit with `calp = null`),
+  `stalwart-cli` (each defaulting to this flake's `packages`), and
+  `extraContents` (default `[ ]`). Contents are `cmlp`, optional `calp`,
+  `stalwart-cli`, a minimal shell/toolset (`bashInteractive`, `coreutils`,
+  `gnused`, `gnugrep`), `cacert` and `fakeNss`, plus a world-writable `/tmp`.
+- `lib.mailBridgeImage` — mail bridges, spool watchdog and applier jobs.
+  Parameters: `pkgs` (required), `name` (default `"mail-bridge"`), `tag`
+  (default `null`), `python` (default `pkgs.python314`),
+  `extraPythonPackages` (default `_: [ ]`, called with the package set and
+  appended to `httpx` and `aiosmtpd`), `tools` (defaulting to this flake's
+  `outbound-bridge`, `inbound-bridge`, `cmlq`, `cmlw`, `cmlf`, `cmlk`, `cmlm`,
+  `cmlu` and `cmlp`), and `extraContents` (default `[ ]`). The entrypoint is
+  `/bin/python3`.
 
 ## What the modules do
 
@@ -410,6 +438,7 @@ Each check is defined per system for `x86_64-linux` and `aarch64-linux`.
 | Check | What it verifies |
 |---|---|
 | `checks.<system>.mail-plan-tools` | The derivation paths of `cmlp`, `cmlu`, `calp` and `cmlq` (x86_64-linux only), `cmlw`, `cmlf`, `cmlk`, `cmlm`, `outbound-bridge`, `inbound-bridge` and `stalwart-cli` evaluate. The paths are written to a text file with string context discarded, so nothing is built. |
+| `checks.<system>.mail-images` | `lib.mailPlanImage` and `lib.mailBridgeImage` evaluate with their default names and with a custom `name`/`tag`; on `aarch64-linux` (where `cmlp`/`calp`/`cmlu`/`cmlq` are not published yet) a stub tool and a reduced bridge tool list stand in. The four derivation paths are written with string context discarded, so no container tarball is built. |
 | `checks.<system>.modules-evaluate` | All five `nixosModules` entries plus `examples/host/configuration.nix` compose into one `lib.nixosSystem`; the top-level derivation path is written with string context discarded, so the system is evaluated but not built. This is what catches option collisions in the shared `nixmail.*` namespace. |
 | `checks.<system>.bulwark-memory-cap` | Two configurations, one with `slice = "bulwark.slice"` and one with `slice = "bulwark"`, render the same slice: `MemoryMax=256M` on the slice unit, `Slice=bulwark.slice` on the container unit, and `--memory=256M` in the podman command. It also asserts that `256m`, `256MB`, `256MiB`, `0` and `0M` are rejected at evaluation, and that `256M`, `1G` and a plain byte count are accepted. |
 | `checks.<system>.clients-catalogue` | Evaluating `modules/clients.nix` with no tools yields empty lists; selecting `s-nail` and `imapsync` yields the correct Arch, AUR and nixpkgs lists, and `s-nail` appears in `unavailableOnNixos`. |
