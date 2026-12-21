@@ -23,6 +23,7 @@ modules/stalwart.nix             # Stalwart mail server
 modules/bulwark.nix              # Bulwark webmail container
 modules/outbound-bridge.nix      # SMTP -> HTTPS-API relay
 modules/inbound-bridge.nix       # HTTP -> LMTP relay
+modules/inbound-canary.nix       # end-to-end inbound delivery canary (service + timer)
 modules/clients.nix              # client tool selection options
 examples/host/configuration.nix  # minimal composition used by the eval check
 ```
@@ -38,6 +39,7 @@ hyphens keep their quoted attribute names.
 | `nixosModules.bulwark` | Bulwark webmail module |
 | `nixosModules."outbound-bridge"` | Outbound bridge module |
 | `nixosModules."inbound-bridge"` | Inbound bridge module |
+| `nixosModules."inbound-canary"` | End-to-end inbound-mail delivery canary (service + timer; probe program supplied via `nixmail.inboundCanary.package`) |
 | `nixosModules.clients` | Client tool selection options (publishes package intent, installs nothing) |
 | `systemManagerModules.clients` | The same `modules/clients.nix` file for system-manager |
 | `packages.x86_64-linux.cmlp` | Mail plan diff/apply tool: the released static executable and its scripts, fetched by version and checksum |
@@ -53,7 +55,7 @@ hyphens keep their quoted attribute names.
 | `packages.<system>.stalwart-cli` | Management CLI, pinned on a separate nixpkgs revision |
 | `lib.mailPlanImage` | Parameterized OCI image builder for the mail and calendar plan jobs |
 | `lib.mailBridgeImage` | Parameterized OCI image builder for the mail bridges, spool watchdog and applier jobs |
-| `checks.<system>.*` | Five evaluation checks, described below |
+| `checks.<system>.*` | Six evaluation checks, described below |
 | `formatter.<system>` | `nixpkgs-fmt` |
 
 `supportedSystems` is `x86_64-linux` and `aarch64-linux`. The flake exports
@@ -108,6 +110,17 @@ bundle (`SSL_CERT_FILE`).
   delivers it through LMTP, one transaction per recipient, mapping the LMTP
   result to an HTTP status. It does no parsing, Sieve or alias resolution.
   The program lives in `cmlr`; this module deploys it.
+- **`inbound-canary`** deploys a periodic end-to-end inbound delivery
+  check: a oneshot service and monotonic timer that run the consumer-supplied
+  probe program (`nixmail.inboundCanary.package`), which sends a probe
+  through an external relay and watches for its arrival and filing in a
+  mailbox, writing a verdict to `status.json` in its state directory. This
+  repository contains no probe program code; the module only renders the
+  `mail-inbound-canary` service/timer and the `CANARY_*` environment
+  contract. Generic single-hop probers such as Prometheus Blackbox
+  Exporter or Gatus complement it for endpoint reachability (DNS MX,
+  SMTP/IMAP banners, HTTP) but do not verify end-to-end delivery and
+  Inbox-versus-Junk filing.
 - **`clients`** is an option surface only. It maps a selection of client
   tools to Arch `pacman`, AUR and nixpkgs package names, and names any
   selected tool that nixpkgs does not package. It installs nothing.
@@ -321,6 +334,36 @@ bundle (`SSL_CERT_FILE`).
 | `nixmail.inboundBridge.logLevel` | string | `"INFO"` | Python logging level name. |
 | `nixmail.inboundBridge.dependsOnUnits` | list of strings | `[ ]` | Units this service is ordered after and requires. |
 
+### `nixmail.inboundCanary`
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixmail.inboundCanary.enable` | boolean | `false` | Enable the end-to-end inbound-mail delivery canary. |
+| `nixmail.inboundCanary.package` | null or package | `null` (required when enabled) | Canary program run as `ExecStart` via `lib.getExe`; a published release binary or a wrapped script derivation implementing the `CANARY_*` contract. |
+| `nixmail.inboundCanary.loginAs` | string | required | Member login identifier read from the mail secrets file. |
+| `nixmail.inboundCanary.mailbox` | string | `"catchall"` | Target mailbox/group account watched for the probe message. |
+| `nixmail.inboundCanary.from` | string | required | Envelope/header sender for the probe. |
+| `nixmail.inboundCanary.to` | string | required | Probe recipient address. |
+| `nixmail.inboundCanary.deadlineSec` | positive integer | `240` | Seconds to wait for probe arrival before marking inbound broken. |
+| `nixmail.inboundCanary.pollSec` | positive integer | `15` | Seconds between JMAP arrival polls within a run. |
+| `nixmail.inboundCanary.quietSec` | positive integer | `21600` | Mailbox silence threshold before spending a probe. |
+| `nixmail.inboundCanary.intervalSec` | positive integer | `3600` | Monotonic interval between canary runs (`OnUnitActiveSec`). |
+| `nixmail.inboundCanary.probeMaxGapSec` | positive integer | `86400` | Maximum seconds without sending a filing-verification probe. |
+| `nixmail.inboundCanary.mailSecretsFile` | path | required | Mail credentials file (`CANARY_MAIL_SECRETS`). |
+| `nixmail.inboundCanary.relaySecretsFile` | path | required | Outbound relay credentials file (`CANARY_RELAY_SECRETS`). |
+| `nixmail.inboundCanary.ageKeyFile` | null or path | `null` | Optional age identity file exported as `SOPS_AGE_KEY_FILE` when non-null. |
+| `nixmail.inboundCanary.stateDir` | path | `"/var/lib/mail-inbound-canary"` | State directory for `status.json`; must live under `/var/lib/`. |
+| `nixmail.inboundCanary.dependsOnUnits` | list of strings | `[ ]` | Extra units ordered before and required by the canary service. |
+| `nixmail.inboundCanary.onBootSec` | string | `"10min"` | Delay after boot before the first timer tick (`OnBootSec`). |
+| `nixmail.inboundCanary.randomizedDelaySec` | string | `"60s"` | Randomised timer jitter (`RandomizedDelaySec`). |
+
+The service is `mail-inbound-canary.service` (oneshot,
+`TimeoutStartSec = deadlineSec + 120`, `StateDirectory` from `stateDir`)
+and the timer is `mail-inbound-canary.timer` (`Persistent = false`).
+Open-source single-hop endpoint probers (Prometheus Blackbox Exporter,
+Gatus) complement this module for reachability checks; this module
+verifies end-to-end delivery and filing through the `CANARY_*` contract.
+
 ### `nixmail.clients`
 
 | Option | Type | Default | Purpose |
@@ -439,9 +482,10 @@ Each check is defined per system for `x86_64-linux` and `aarch64-linux`.
 |---|---|
 | `checks.<system>.mail-plan-tools` | The derivation paths of `cmlp`, `cmlu`, `calp` and `cmlq` (x86_64-linux only), `cmlw`, `cmlf`, `cmlk`, `cmlm`, `outbound-bridge`, `inbound-bridge` and `stalwart-cli` evaluate. The paths are written to a text file with string context discarded, so nothing is built. |
 | `checks.<system>.mail-images` | `lib.mailPlanImage` and `lib.mailBridgeImage` evaluate with their default names and with a custom `name`/`tag`; on `aarch64-linux` (where `cmlp`/`calp`/`cmlu`/`cmlq` are not published yet) a stub tool and a reduced bridge tool list stand in. The four derivation paths are written with string context discarded, so no container tarball is built. |
-| `checks.<system>.modules-evaluate` | All five `nixosModules` entries plus `examples/host/configuration.nix` compose into one `lib.nixosSystem`; the top-level derivation path is written with string context discarded, so the system is evaluated but not built. This is what catches option collisions in the shared `nixmail.*` namespace. |
+| `checks.<system>.modules-evaluate` | All `nixosModules` entries plus `examples/host/configuration.nix` compose into one `lib.nixosSystem`; the top-level derivation path is written with string context discarded, so the system is evaluated but not built. This is what catches option collisions in the shared `nixmail.*` namespace. |
 | `checks.<system>.bulwark-memory-cap` | Two configurations, one with `slice = "bulwark.slice"` and one with `slice = "bulwark"`, render the same slice: `MemoryMax=256M` on the slice unit, `Slice=bulwark.slice` on the container unit, and `--memory=256M` in the podman command. It also asserts that `256m`, `256MB`, `256MiB`, `0` and `0M` are rejected at evaluation, and that `256M`, `1G` and a plain byte count are accepted. |
 | `checks.<system>.clients-catalogue` | Evaluating `modules/clients.nix` with no tools yields empty lists; selecting `s-nail` and `imapsync` yields the correct Arch, AUR and nixpkgs lists, and `s-nail` appears in `unavailableOnNixos`. |
+| `checks.<system>.inbound-canary` | Disabled by default (no units); enabled with example.org values the rendered `mail-inbound-canary` service/timer carry the `CANARY_*` contract, `TimeoutStartSec=360` and `OnBootSec=10min`/`OnUnitActiveSec=3600s`, with `SOPS_AGE_KEY_FILE` only when `ageKeyFile` is set; `package = null`, `stateDir` outside `/var/lib/` and `pollSec > deadlineSec` are rejected at evaluation. |
 
 Run the checks with `nix flake check` for the current system, or
 `nix flake check --all-systems` for both. No check boots a service; there is

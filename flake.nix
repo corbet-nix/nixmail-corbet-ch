@@ -82,6 +82,7 @@
       nixosModules.bulwark = ./modules/bulwark.nix;
       nixosModules."outbound-bridge" = import ./modules/outbound-bridge.nix { inherit cmlr; };
       nixosModules."inbound-bridge" = import ./modules/inbound-bridge.nix { inherit cmlr; };
+      nixosModules."inbound-canary" = ./modules/inbound-canary.nix;
 
       # The CLIENT half: tools that TALK to a mail server rather than being one (a terminal mail
       # user agent, an IMAP-to-IMAP synchroniser). Pure option surface -- it publishes package
@@ -192,6 +193,145 @@ ${self.packages.${system}.outbound-bridge.drvPath}
 ${self.packages.${system}.inbound-bridge.drvPath}
 ${self.packages.${system}.stalwart-cli.drvPath}
 "));
+
+          # ---------------------------------------------------------------
+          # The inbound canary, asserted on the RENDERED systemd unit text
+          # and on evaluation assertions. Disabled by default it creates no
+          # unit; enabled with example.org values the service and timer
+          # render the CANARY_* contract (SOPS_AGE_KEY_FILE only when an
+          # age key file is given); the three invalid shapes (no package,
+          # stateDir outside /var/lib/, pollSec above deadlineSec) are
+          # refused at evaluation.
+          # ---------------------------------------------------------------
+          inbound-canary =
+            let
+              stubCanary = pkgs.writeShellScriptBin "mail-inbound-canary" "exit 0";
+
+              baseModule = {
+                fileSystems."/" = {
+                  device = "nodev";
+                  fsType = "tmpfs";
+                };
+                boot.loader.grub = {
+                  enable = true;
+                  devices = [ "nodev" ];
+                };
+                networking.hostName = "example-node";
+                system.stateVersion = "25.05";
+              };
+
+              mkConfig = extra:
+                (lib.nixosSystem {
+                  inherit system;
+                  modules = [
+                    self.nixosModules."inbound-canary"
+                    baseModule
+                    extra
+                  ];
+                }).config;
+
+              base = {
+                nixmail.inboundCanary = {
+                  enable = true;
+                  package = stubCanary;
+                  loginAs = "canary-reader";
+                  from = "mail-canary@example.org";
+                  to = "canary@example.org";
+                  mailSecretsFile = "/run/secrets/mail-canary.yml";
+                  relaySecretsFile = "/run/secrets/mail-relays.yml";
+                };
+              };
+
+              disabled = (lib.nixosSystem {
+                inherit system;
+                modules = [
+                  self.nixosModules."inbound-canary"
+                  baseModule
+                ];
+              }).config;
+
+              valid = mkConfig base;
+
+              withAge = mkConfig (base // {
+                nixmail.inboundCanary = base.nixmail.inboundCanary // {
+                  ageKeyFile = "/run/secrets/age-key.txt";
+                  dependsOnUnits = [ "secrets-ready.service" ];
+                };
+              });
+
+              noPackage = mkConfig {
+                nixmail.inboundCanary = base.nixmail.inboundCanary // { package = null; };
+              };
+
+              badStateDir = mkConfig {
+                nixmail.inboundCanary = base.nixmail.inboundCanary // { stateDir = "/tmp/canary"; };
+              };
+
+              badPoll = mkConfig {
+                nixmail.inboundCanary = base.nixmail.inboundCanary // { pollSec = 300; deadlineSec = 240; };
+              };
+
+              failsMentioning = host: needle:
+                lib.any (a: !a.assertion && lib.hasInfix needle a.message) host.assertions;
+
+              unit = host: name: host.systemd.units.${name}.text or "<no unit ${name}>";
+
+              svc = unit valid "mail-inbound-canary.service";
+              tmr = unit valid "mail-inbound-canary.timer";
+              svcAge = unit withAge "mail-inbound-canary.service";
+
+              needles = [
+                "Type=oneshot"
+                "TimeoutStartSec=360"
+                "StateDirectory=mail-inbound-canary"
+                "CANARY_MAILBOX=catchall"
+                "CANARY_LOGIN_AS=canary-reader"
+                "CANARY_FROM=mail-canary@example.org"
+                "CANARY_TO=canary@example.org"
+                "CANARY_DEADLINE_SEC=240"
+                "CANARY_POLL_SEC=15"
+                "CANARY_QUIET_SEC=21600"
+                "CANARY_PROBE_MAX_GAP_SEC=86400"
+              ];
+              timerNeedles = [
+                "OnBootSec=10min"
+                "OnUnitActiveSec=3600s"
+                "RandomizedDelaySec=60s"
+                "Persistent=false"
+              ];
+
+              ok =
+                !(lib.hasAttr "mail-inbound-canary.service" disabled.systemd.units)
+                && !(lib.hasAttr "mail-inbound-canary.timer" disabled.systemd.units)
+                && lib.all (a: a.assertion) valid.assertions
+                && lib.all (n: lib.hasInfix n svc) needles
+                && !(lib.hasInfix "SOPS_AGE_KEY_FILE" svc)
+                && lib.all (n: lib.hasInfix n tmr) timerNeedles
+                && lib.hasInfix "SOPS_AGE_KEY_FILE=/run/secrets/age-key.txt" svcAge
+                && lib.hasInfix "After=" svcAge
+                && lib.hasInfix "Requires=" svcAge
+                && lib.hasInfix "secrets-ready.service" svcAge
+                && failsMentioning noPackage "package"
+                && failsMentioning badStateDir "stateDir"
+                && failsMentioning badPoll "pollSec";
+            in
+            if ok
+            then pkgs.runCommand "nixmail-inbound-canary" { } "touch $out"
+            else
+              throw ''
+                nixmail inbound canary FAILED:
+                  disabled has no units -> ${builtins.toJSON [
+                    (lib.hasAttr "mail-inbound-canary.service" disabled.systemd.units)
+                    (lib.hasAttr "mail-inbound-canary.timer" disabled.systemd.units)
+                  ]}
+                  valid assertions all pass -> ${builtins.toJSON (lib.all (a: a.assertion) valid.assertions)}
+                  service -> ${builtins.toJSON svc}
+                  timer -> ${builtins.toJSON tmr}
+                  service with age key -> ${builtins.toJSON svcAge}
+                  rejects package=null -> ${builtins.toJSON (failsMentioning noPackage "package")}
+                  rejects stateDir=/tmp/canary -> ${builtins.toJSON (failsMentioning badStateDir "stateDir")}
+                  rejects pollSec=300/deadlineSec=240 -> ${builtins.toJSON (failsMentioning badPoll "pollSec")}
+              '';
 
           # All four modules composed into one system. They share the `nixmail.*`
           # namespace, so this is what catches a collision between two of them —
