@@ -53,7 +53,7 @@
     # The upstream management CLI, pinned on its own: its version has to speak the protocol of the Stalwart server it
     # talks to (stalwart-cli 1.0.14 is the one verified against server 1.2.1; the main nixpkgs of this flake carries an
     # older one, nixos-unstable already a 2.x). A bump of this input is a deliberate step, checked against the server.
-    nixpkgs-stalwart-cli.url = "github:NixOS/nixpkgs/1e073abc9ca908ab52da62b3987bc0d662fbe714";
+    nixpkgs-stalwart-cli.url = "github:NixOS/nixpkgs/43c2179c498c936670d476c0de23e63d54593fbf";
   };
 
   outputs = { self, nixpkgs, nixhost, cmlr, cmlw, cmlf, cmlk, cmlm, nixpkgs-stalwart-cli }:
