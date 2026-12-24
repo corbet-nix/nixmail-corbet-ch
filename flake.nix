@@ -26,12 +26,6 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    # The mail web family (today the Bulwark settings sync): `packages.<system>.cmlw`.
-    cmlw = {
-      url = "git+https://forge.corbet.ch/corbet-mail/cmlw.git";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-
     # cmlf: the mail filter family (the Sieve rule applier and generator), `packages.<system>.cmlf`.
     cmlf = {
       url = "git+https://forge.corbet.ch/corbet-mail/cmlf.git";
@@ -56,7 +50,7 @@
     nixpkgs-stalwart-cli.url = "github:NixOS/nixpkgs/537c71eefd8f5713e02cabcf06aaae093506e4ca";
   };
 
-  outputs = { self, nixpkgs, nixhost, cmlr, cmlw, cmlf, cmlk, cmlm, nixpkgs-stalwart-cli }:
+  outputs = { self, nixpkgs, nixhost, cmlr, cmlf, cmlk, cmlm, nixpkgs-stalwart-cli }:
     let
       lib = nixpkgs.lib;
       supportedSystems = [ "x86_64-linux" "aarch64-linux" ];
@@ -95,8 +89,8 @@
       # The programs of the mail plan pipeline (cmlu renders the people into the plan and the signatures, cmlp diffs and applies the plan, calp does the same for the calendar settings), as packages (a deploying side builds an image or a unit from them):
       # `stalwart-cli snapshot ... | cmlp diff ...` (`bin/cmlp-drift` of the cmlp package wraps that pair as the read-only drift report) and `cmlp render ... | stalwart-cli apply --stdin`.
       #
-      # `cmlp`, `cmlu` and `calp` are the released files of their repositories (pkgs/plan-tools.nix, versions and hashes in releases.nix), and so is `cmlq`, the spool watchdog
-      # (pkgs/cmlq.nix): they exist for x86_64-linux only.
+      # `cmlp`, `cmlu` and `calp` are the released files of their repositories (pkgs/plan-tools.nix, versions and hashes in releases.nix), and so are `cmlq`, the spool watchdog
+      # (pkgs/cmlq.nix), and `cmlw`, the webmail settings sync (pkgs/cmlw.nix): they exist for x86_64-linux only.
       # Parameterized OCI image builders (lib/images.nix): a consumer passes
       # its own `pkgs` and image `name` and gets the same derivation that is
       # checked below, with a content-hashed tag unless `tag` is given.
@@ -105,8 +99,8 @@
       packages = forAllSystems (system: lib.optionalAttrs (system == "x86_64-linux")
         ((import ./pkgs/plan-tools.nix { pkgs = import nixpkgs { inherit system; }; }) // {
           cmlq = import ./pkgs/cmlq.nix { pkgs = import nixpkgs { inherit system; }; };
+          cmlw = import ./pkgs/cmlw.nix { pkgs = import nixpkgs { inherit system; }; };
         }) // {
-        cmlw = cmlw.packages.${system}.cmlw;
         cmlf = cmlf.packages.${system}.cmlf;
         cmlk = cmlk.packages.${system}.cmlk;
         cmlm = cmlm.packages.${system}.cmlm;
@@ -126,7 +120,7 @@
         in
         {
           # The image builders evaluate on both systems. On aarch64-linux
-          # cmlp/calp/cmlu/cmlq are not published yet, so the check passes a
+          # cmlp/calp/cmlu/cmlq/cmlw are not published yet, so the check passes a
           # stub tool and a reduced bridge tool list there; everywhere the
           # default name, a custom name, and an explicit tag are all asserted.
           # String context is discarded so the four derivations evaluate
@@ -144,11 +138,11 @@
                 else self.lib.mailPlanImage { inherit pkgs; name = "example/mail-plan"; cmlp = stub; calp = null; extraContents = [ pkgs.jq ]; };
               defaultBridge =
                 if onX86 then self.lib.mailBridgeImage { inherit pkgs; }
-                else self.lib.mailBridgeImage { inherit pkgs; tools = with self.packages.${system}; [ outbound-bridge inbound-bridge cmlw cmlf cmlk cmlm ]; };
+                else self.lib.mailBridgeImage { inherit pkgs; tools = with self.packages.${system}; [ outbound-bridge inbound-bridge cmlf cmlk cmlm ]; };
               customBridge =
                 self.lib.mailBridgeImage (
                   { inherit pkgs; name = "example/mail-bridge"; tag = "test"; }
-                  // lib.optionalAttrs (!onX86) { tools = with self.packages.${system}; [ outbound-bridge inbound-bridge cmlw cmlf cmlk cmlm ]; }
+                  // lib.optionalAttrs (!onX86) { tools = with self.packages.${system}; [ outbound-bridge inbound-bridge cmlf cmlk cmlm ]; }
                 );
 
               ok =
@@ -185,8 +179,8 @@
 ${self.packages.${system}.cmlu.drvPath}
 ${self.packages.${system}.calp.drvPath}
 ${self.packages.${system}.cmlq.drvPath}
-" + "${self.packages.${system}.cmlw.drvPath}
-${self.packages.${system}.cmlf.drvPath}
+${self.packages.${system}.cmlw.drvPath}
+" + "${self.packages.${system}.cmlf.drvPath}
 ${self.packages.${system}.cmlk.drvPath}
 ${self.packages.${system}.cmlm.drvPath}
 ${self.packages.${system}.outbound-bridge.drvPath}

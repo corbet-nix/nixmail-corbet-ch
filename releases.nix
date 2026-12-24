@@ -30,4 +30,9 @@
     version = "0.2.0";
     hash = "sha256-dkuoCLmZ8nG49FD2+h2goORhsfs2BPdXSuOgnbyanVI=";
   };
+  # The webmail settings sync (cmlw), the one static executable: version and hash of the release's SHA256SUMS line, as SRI.
+  cmlw = {
+    version = "0.2.0";
+    hash = "sha256-/xNEt8sy8sLojHINXg435HPis8TCnAQlWkjKLgNlQYs=";
+  };
 }
